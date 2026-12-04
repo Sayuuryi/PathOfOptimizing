@@ -1,0 +1,843 @@
+﻿using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace Otimizador.App.Controles;
+
+// Mostra a árvore desenhada pelo próprio PoB: o app só repete as chamadas de desenho gravadas pelo motor
+public sealed partial class ArvoreView : FrameworkElement
+{
+    private sealed class Nodo
+    {
+        public int Id;
+        public double X, Y;
+        public string Tipo = "";
+        public string Nome = "";
+        public string[] Texto = [];
+        public bool Asc;
+        public bool Alocado;
+        // Joia do soquete e condições da configuração; viram linhas da dica só quando o mouse passa
+        public JoiaVM? Joia;
+        public CondicaoVM[] Condicoes = [];
+        public string? Cluster;
+        public JsonNode? Impacto;
+        public string[] NaoCalcula = [];
+    }
+
+    // Comparação que o PoB faz na dica ("Allocating this node will give you"), pedida ao motor quando o mouse para
+    public event Action<int>? NodoSobMouse;
+    private int _comparacaoId = -1;
+    private IReadOnlyList<(string Texto, Brush Cor)>? _comparacao;
+
+    public void DefinirComparacao(int id, IReadOnlyList<(string Texto, Brush Cor)> linhas)
+    {
+        _comparacaoId = id;
+        _comparacao = linhas;
+        if (_sobMouse?.Id == id) RefazerDica();
+    }
+
+    private void RefazerDica()
+    {
+        if (_sobMouse is null) return;
+        _textosDica = LinhasDaDica(_sobMouse, VisualTreeHelper.GetDpi(this).PixelsPerDip, _travadosIds.Contains(_sobMouse.Id),
+            _comparacaoId == _sobMouse.Id ? _comparacao : null);
+        DesenharDica();
+    }
+
+    private readonly List<Nodo> _nodos = new();
+    private double _escala = 0.05;
+    private Vector _deslocamento;
+    private Point? _arrasteInicio;
+    private Vector _deslocamentoInicio;
+    private Nodo? _sobMouse;
+    private Point _posMouse;
+    private bool _precisaEnquadrar;
+
+    // Pedaços do desenho do PoB por camada e região: só os visíveis vão para a tela
+    private sealed record Pedaco(int Camada, Rect Limites, DrawingGroup Desenho);
+    // Um desenho completo do PoB (árvore atual, um passo do guia...), pronto para mostrar
+    // Limites = o que foi desenhado de fato (as ascendências ficam fora do quadrado da árvore do PoB)
+    private sealed record Cena(List<Pedaco> Pedacos, DrawingGroup Tudo, double Lado, Rect Limites, BitmapSource? Fundo, Rect FundoTile);
+    private const double LadoRegiao = 2048;
+    private static readonly object TravaDesenho = new();
+
+    private readonly Dictionary<string, Cena> _cenas = new();
+    private Cena? _cena;
+
+    // Árvore inteira numa imagem de tamanho fixo, gerada em segundo plano, para quando ela está pequena na tela
+    private const int LadoVisaoGeral = 4096;
+    private BitmapSource? _visaoGeral;
+    private int _geracao;
+
+    // Nodos do passo do guia: anel vermelho (sai) e verde (entra)
+    private List<Nodo> _marcasSai = new(), _marcasEntra = new();
+    private static readonly Pen AnelSai = Congelar(new Pen(new SolidColorBrush(Color.FromRgb(0xDD, 0x00, 0x22)), 3));
+    private static readonly Pen AnelEntra = Congelar(new Pen(new SolidColorBrush(Color.FromRgb(0x33, 0xFF, 0x77)), 3));
+    private static readonly Pen AnelSombra = Congelar(new Pen(new SolidColorBrush(Color.FromArgb(0xC0, 0, 0, 0)), 6));
+
+    // Voo da câmera até os nodos do passo
+    private readonly System.Diagnostics.Stopwatch _relogioVoo = new();
+    private double _vooDuracao;
+    private double _vooEscala0, _vooEscala1, _vooQueda;
+    private Point _vooCentro0, _vooCentro1;
+    private bool _voando;
+
+    // Partes da área cobertas por painéis por cima da árvore; o enquadramento usa só o que sobra
+    public Thickness Cobertura { get; set; }
+
+    // Setas do teclado pedem o passo anterior/próximo do guia
+    public event Action<int>? PassoPedido;
+
+    private readonly DrawingVisual _camadaArvore = new();
+    private readonly DrawingVisual _camadaDica = new();
+    private bool _redesenharNoQuadro;
+
+    private FormattedText? _textoAviso;
+    private List<FormattedText> _textosDica = new();
+    private string _mensagem = "Carregue uma build para ver a árvore.";
+
+    private static readonly Brush Fundo = Congelar(new SolidColorBrush(Colors.Black));
+    private static readonly Brush FundoDica = Congelar(new SolidColorBrush(Color.FromArgb(0xee, 0x16, 0x19, 0x21)));
+    private static readonly Pen BordaDica = Congelar(new Pen(new SolidColorBrush(Color.FromRgb(0x5a, 0x4a, 0x2a)), 1));
+    private static readonly Brush CorTitulo = Congelar(new SolidColorBrush(Color.FromRgb(0xd8, 0xb4, 0x5a)));
+    private static readonly Brush CorTexto = Congelar(new SolidColorBrush(Color.FromRgb(0x88, 0x88, 0xff)));
+    private static readonly Brush CorAviso = Congelar(new SolidColorBrush(Colors.Gainsboro));
+    private static readonly Brush CorNaoCalcula = Congelar(new SolidColorBrush(Color.FromRgb(0xDD, 0x00, 0x22)));
+    private static readonly Typeface Fonte = new("Segoe UI");
+    private static readonly Dictionary<Color, Brush> Pinceis = new();
+
+    private static T Congelar<T>(T f) where T : Freezable { f.Freeze(); return f; }
+
+    [GeneratedRegex(@"\^(x[0-9A-Fa-f]{6}|\d)")]
+    private static partial Regex CodigoDeCor();
+
+    public ArvoreView()
+    {
+        ClipToBounds = true;
+        Focusable = true;
+        RenderOptions.SetBitmapScalingMode(_camadaArvore, BitmapScalingMode.HighQuality);
+        AddVisualChild(_camadaArvore);
+        AddVisualChild(_camadaDica);
+    }
+
+    protected override int VisualChildrenCount => 2;
+    protected override Visual GetVisualChild(int index) => index == 0 ? _camadaArvore : _camadaDica;
+
+    // Posições e textos dos nodos, para a dica do mouse e o enquadramento
+    public void Carregar(JsonNode arvore, bool enquadrar = true)
+    {
+        _nodos.Clear();
+        foreach (var n in arvore["nodos"]!.AsArray().OfType<JsonObject>())
+        {
+            _nodos.Add(new Nodo
+            {
+                Id = (int?)n["id"] ?? 0,
+                X = (double)n["x"]!,
+                Y = (double)n["y"]!,
+                Tipo = (string?)n["t"] ?? "Normal",
+                Nome = (string?)n["n"] ?? "",
+                Asc = (bool?)n["asc"] ?? false,
+                Alocado = (bool?)n["a"] == true,
+                Texto = n["sd"] is JsonArray sd ? sd.Select(s => ((string?)s ?? "").Trim()).Where(s => s.Length > 0).ToArray() : [],
+                Joia = JoiaVM.De(n["j"]),
+                Condicoes = CondicaoVM.Lista(n["c"]),
+                Cluster = (string?)n["cl"],
+                Impacto = n["ji"]?.DeepClone(),
+                NaoCalcula = n["nc"] is JsonArray nc ? nc.Select(s => (string?)s ?? "").ToArray() : [],
+            });
+        }
+        _sobMouse = null;
+        _comparacaoId = -1;
+        _travados = _nodos.Where(n => _travadosIds.Contains(n.Id)).ToList();
+        if (enquadrar)
+        {
+            _precisaEnquadrar = true;
+            Enquadrar();
+        }
+        DesenharDica();
+    }
+
+    public void DefinirMensagem(string texto)
+    {
+        _mensagem = texto;
+        _textoAviso = null;
+        DesenharDica();
+    }
+
+    public bool TemCena(string chave) => _cenas.ContainsKey(chave);
+
+    public void LimparCenas()
+    {
+        _cenas.Clear();
+        _cena = null;
+        _visaoGeral = null;
+        _geracao++;
+        DesenharCamadaArvore();
+    }
+
+    // Monta a cena fora da thread da tela (desenhos congelados podem ir de uma thread para outra)
+    public async Task GuardarCenaAsync(string chave, JsonNode d, bool mostrar)
+    {
+        var cena = await Task.Run(() => { lock (TravaDesenho) return Montar(d); });
+        _cenas[chave] = cena;
+        if (mostrar) MostrarCena(chave);
+    }
+
+    public void MostrarCena(string chave)
+    {
+        if (!_cenas.TryGetValue(chave, out var cena) || ReferenceEquals(cena, _cena)) return;
+        _cena = cena;
+        _visaoGeral = null;
+        GerarVisaoGeral(cena, ++_geracao);
+        DesenharCamadaArvore();
+    }
+
+    // Chamadas do PassiveTreeView:Draw do PoB, em coordenadas da árvore (a origem do PoB fica em lado/2)
+    private static Cena Montar(JsonNode d)
+    {
+        var lado = (double)d["lado"]!;
+        var imagens = (d["imagens"] as JsonArray ?? []).Select(x => (string?)x ?? "").ToArray();
+        BitmapSource? fundo = null;
+        var tile = Rect.Empty;
+        // Separa por (camada, região); dentro de cada pedaço a ordem do PoB se mantém
+        var grupos = new SortedDictionary<(int, int, int), List<JsonObject>>();
+        foreach (var c in (d["cmds"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if (fundo is null && EhFundo(c, imagens, lado, out fundo, out tile)) continue;
+            var (cx, cy) = Centro(c);
+            var chave = ((int?)c["L"] ?? 0, (int)Math.Floor(cx / LadoRegiao), (int)Math.Floor(cy / LadoRegiao));
+            if (!grupos.TryGetValue(chave, out var lista)) grupos[chave] = lista = new();
+            lista.Add(c);
+        }
+        var deslocar = Congelar(new TranslateTransform(-lado / 2, -lado / 2));
+        var pedacos = new List<Pedaco>(grupos.Count);
+        var tudo = new DrawingGroup();
+        using (var dcTudo = tudo.Open())
+        {
+            foreach (var (chave, lista) in grupos)
+            {
+                var g = new DrawingGroup();
+                using (var dc = g.Open())
+                {
+                    dc.PushTransform(deslocar);
+                    foreach (var c in lista) Repetir(dc, c, imagens);
+                    dc.Pop();
+                }
+                // Sem suavização nas bordas dos triângulos, como no SimpleGraphic (evita a costura entre os dois)
+                RenderOptions.SetEdgeMode(g, EdgeMode.Aliased);
+                // Linhas finas reduzidas sem filtro viram pontilhado; o PoB filtra a textura como mipmap
+                RenderOptions.SetBitmapScalingMode(g, BitmapScalingMode.HighQuality);
+                g.Freeze();
+                if (g.Bounds.IsEmpty) continue;
+                pedacos.Add(new Pedaco(chave.Item1, g.Bounds, g));
+                dcTudo.DrawDrawing(g);
+            }
+        }
+        tudo.Freeze();
+        var limites = tudo.Bounds;
+        if (limites.IsEmpty) limites = new Rect(-lado / 2, -lado / 2, lado, lado);
+        return new Cena(pedacos, tudo, lado, limites, fundo, tile);
+    }
+
+    private static (double, double) Centro(JsonObject c)
+    {
+        var p = Numeros(c["p"]);
+        return (string?)c["t"] switch
+        {
+            "i" when p.Length == 4 => (p[0] + p[2] / 2, p[1] + p[3] / 2),
+            "q" when p.Length == 8 => ((p[0] + p[2] + p[4] + p[6]) / 4, (p[1] + p[3] + p[5] + p[7]) / 4),
+            _ when p.Length >= 2 => (p[0], p[1]),
+            _ => (0, 0),
+        };
+    }
+
+    // Desenho congelado pode ir para outra thread: a imagem da árvore inteira sai sem travar a janela
+    private void GerarVisaoGeral(Cena cena, int geracao)
+    {
+        var (tudo, b) = (cena.Tudo, cena.Limites);
+        var t = new Thread(() =>
+        {
+            try
+            {
+                // Lado maior com 4096 px; o menor segue a proporção do desenho
+                var e = EscalaVisaoGeral(b);
+                var (w, h) = (Math.Max(1, (int)Math.Ceiling(b.Width * e)), Math.Max(1, (int)Math.Ceiling(b.Height * e)));
+                var dv = new DrawingVisual();
+                RenderOptions.SetBitmapScalingMode(dv, BitmapScalingMode.HighQuality);
+                using (var dc = dv.RenderOpen())
+                {
+                    dc.PushTransform(new MatrixTransform(e, 0, 0, e, -b.X * e, -b.Y * e));
+                    dc.DrawDrawing(tudo);
+                }
+                var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+                rtb.Render(dv);
+                rtb.Freeze();
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (geracao != _geracao || !ReferenceEquals(cena, _cena)) return;
+                    _visaoGeral = rtb;
+                    DesenharCamadaArvore();
+                });
+            }
+            catch (Exception ex) when (ex is OutOfMemoryException or InvalidOperationException or ArgumentException)
+            {
+                // Sem a imagem, a árvore continua aparecendo pelos pedaços
+            }
+        }) { IsBackground = true, Priority = ThreadPriority.BelowNormal };
+        t.SetApartmentState(ApartmentState.STA);
+        t.Start();
+    }
+
+    private static double EscalaVisaoGeral(Rect b) => LadoVisaoGeral / Math.Max(b.Width, b.Height);
+
+    // Fundo repetido (como o PoB cobre a janela) e só o que está visível; custo limitado em qualquer zoom
+    private void DesenharCamadaArvore()
+    {
+        using var dc = _camadaArvore.RenderOpen();
+        if (_cena is not { } cena) return;
+        var tela = new Rect(0, 0, Math.Max(ActualWidth, 1), Math.Max(ActualHeight, 1));
+        if (cena.Fundo is not null)
+        {
+            var t = cena.FundoTile;
+            var pincel = new ImageBrush(cena.Fundo)
+            {
+                TileMode = TileMode.Tile,
+                ViewportUnits = BrushMappingMode.Absolute,
+                Viewport = new Rect(t.X * _escala + _deslocamento.X, t.Y * _escala + _deslocamento.Y, t.Width * _escala, t.Height * _escala),
+            };
+            pincel.Freeze();
+            dc.DrawRectangle(pincel, null, tela);
+        }
+        var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
+        if (_visaoGeral is not null && _escala * dpi <= EscalaVisaoGeral(cena.Limites) * 1.15)
+        {
+            var b = cena.Limites;
+            dc.DrawImage(_visaoGeral, new Rect(b.X * _escala + _deslocamento.X, b.Y * _escala + _deslocamento.Y, b.Width * _escala, b.Height * _escala));
+        }
+        else
+        {
+            var visivel = new Rect(-_deslocamento.X / _escala, -_deslocamento.Y / _escala, tela.Width / _escala, tela.Height / _escala);
+            dc.PushTransform(new MatrixTransform(_escala, 0, 0, _escala, _deslocamento.X, _deslocamento.Y));
+            foreach (var p in cena.Pedacos)
+                if (p.Limites.IntersectsWith(visivel)) dc.DrawDrawing(p.Desenho);
+            dc.Pop();
+        }
+        Aneis(dc, _travados, AnelTravado);
+        Aneis(dc, _marcasSai, AnelSai);
+        Aneis(dc, _marcasEntra, AnelEntra);
+    }
+
+    private void Aneis(DrawingContext dc, List<Nodo> nodos, Pen caneta)
+    {
+        foreach (var n in nodos)
+        {
+            var c = new Point(n.X * _escala + _deslocamento.X, n.Y * _escala + _deslocamento.Y);
+            var r = Math.Max(Raio(n) * _escala * 1.35, 9);
+            dc.DrawEllipse(null, AnelSombra, c, r, r);
+            dc.DrawEllipse(null, caneta, c, r, r);
+        }
+    }
+
+    // Nodos protegidos pelo usuário (clique direito): anel dourado; o otimizador nunca os tira
+    private HashSet<int> _travadosIds = new();
+    private List<Nodo> _travados = new();
+    private static readonly Pen AnelTravado = Congelar(new Pen(new SolidColorBrush(Color.FromRgb(0xE0, 0xE0, 0x70)), 2) { DashStyle = DashStyles.Dash });
+
+    public event Action<int>? NodoAlternado;
+
+    public void DefinirTravados(IEnumerable<int> ids)
+    {
+        _travadosIds = ids.ToHashSet();
+        _travados = _nodos.Where(n => _travadosIds.Contains(n.Id)).ToList();
+        PedirRedesenho();
+        RefazerDica();
+    }
+
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    {
+        if (_sobMouse is { } n && n.Tipo is not ("ClassStart" or "AscendClassStart") && !n.Asc)
+        {
+            NodoAlternado?.Invoke(n.Id);
+            e.Handled = true;
+        }
+    }
+
+    public void DefinirMarcas(IEnumerable<int> sai, IEnumerable<int> entra)
+    {
+        var porId = _nodos.ToDictionary(n => n.Id);
+        _marcasSai = sai.Where(porId.ContainsKey).Select(i => porId[i]).ToList();
+        _marcasEntra = entra.Where(porId.ContainsKey).Select(i => porId[i]).ToList();
+        PedirRedesenho();
+    }
+
+    // Leva a câmera até os nodos (ou à parte alocada, sem ids), num voo curto que se afasta e se aproxima
+    public void IrPara(IReadOnlyCollection<int> ids, bool animar = true)
+    {
+        var alvo = ids.Count > 0 ? _nodos.Where(n => ids.Contains(n.Id)).ToList() : _nodos.Where(n => n.Alocado && !n.Asc).ToList();
+        if (alvo.Count == 0 || ActualWidth < 10 || ActualHeight < 10) return;
+        var folga = ids.Count > 0 ? 900 : 600;
+        double minX = alvo.Min(n => n.X) - folga, maxX = alvo.Max(n => n.X) + folga;
+        double minY = alvo.Min(n => n.Y) - folga, maxY = alvo.Max(n => n.Y) + folga;
+        // Nunca mais perto que uma área de 3000 unidades: o passo fica com o entorno visível
+        double w = Math.Max(maxX - minX, 3000), h = Math.Max(maxY - minY, 3000);
+        var livreL = Math.Max(ActualWidth - Cobertura.Left - Cobertura.Right, 100);
+        var livreA = Math.Max(ActualHeight - Cobertura.Top - Cobertura.Bottom, 100);
+        var escala = Math.Clamp(Math.Min(livreL / w, livreA / h), 0.01, 1.5);
+        // Centro da área livre levado para o centro da tela: desloca o alvo pela diferença
+        var desvio = new Vector((Cobertura.Left - Cobertura.Right) / 2 / escala, (Cobertura.Top - Cobertura.Bottom) / 2 / escala);
+        var centro = new Point((minX + maxX) / 2, (minY + maxY) / 2) - desvio;
+        _precisaEnquadrar = false;
+        if (!animar)
+        {
+            Posicionar(centro, escala);
+            return;
+        }
+        _vooCentro0 = ParaMundo(new Point(ActualWidth / 2, ActualHeight / 2));
+        _vooEscala0 = _escala;
+        _vooCentro1 = centro;
+        _vooEscala1 = escala;
+        // Quanto mais longe, mais a câmera se afasta no meio do caminho
+        var distTela = (centro - _vooCentro0).Length * Math.Min(_vooEscala0, escala) / Math.Max(ActualWidth, ActualHeight);
+        _vooQueda = Math.Clamp(distTela * 0.6, 0, 0.55);
+        _vooDuracao = 420 + Math.Min(distTela, 1.5) * 260;
+        _relogioVoo.Restart();
+        if (!_voando)
+        {
+            _voando = true;
+            CompositionTarget.Rendering += Voar;
+        }
+    }
+
+    private void Voar(object? sender, EventArgs e)
+    {
+        var t = Math.Min(1, _relogioVoo.Elapsed.TotalMilliseconds / _vooDuracao);
+        var k = t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
+        var log = Math.Log(_vooEscala0) + (Math.Log(_vooEscala1) - Math.Log(_vooEscala0)) * k;
+        var escala = Math.Exp(log) * (1 - _vooQueda * Math.Sin(Math.PI * k));
+        var centro = _vooCentro0 + (_vooCentro1 - _vooCentro0) * k;
+        Posicionar(centro, escala);
+        if (t >= 1) PararVoo();
+    }
+
+    private void PararVoo()
+    {
+        if (!_voando) return;
+        _voando = false;
+        CompositionTarget.Rendering -= Voar;
+    }
+
+    private void Posicionar(Point centro, double escala)
+    {
+        _escala = escala;
+        _deslocamento = new Vector(ActualWidth / 2 - centro.X * escala, ActualHeight / 2 - centro.Y * escala);
+        DesenharCamadaArvore();
+        if (_sobMouse is not null) DesenharDica();
+    }
+
+    // Zoom e arraste pedem no máximo um redesenho por quadro da tela
+    private void PedirRedesenho()
+    {
+        if (_redesenharNoQuadro) return;
+        _redesenharNoQuadro = true;
+        CompositionTarget.Rendering += AoRenderizar;
+    }
+
+    private void AoRenderizar(object? sender, EventArgs e)
+    {
+        CompositionTarget.Rendering -= AoRenderizar;
+        _redesenharNoQuadro = false;
+        DesenharCamadaArvore();
+    }
+
+    // O PoB cobre a janela inteira com o fundo repetido; aqui ele vira um ladrilho em coordenadas da árvore
+    private static bool EhFundo(JsonObject c, string[] imagens, double lado, out BitmapSource? fundo, out Rect tile)
+    {
+        fundo = null;
+        tile = Rect.Empty;
+        var uv = Numeros(c["uv"]);
+        var p = Numeros(c["p"]);
+        var idx = (int?)c["i"] ?? 0;
+        if ((string?)c["t"] != "i" || p.Length != 4 || uv.Length != 4 || idx < 1 || idx > imagens.Length) return false;
+        if (!uv.Any(v => v < -0.001 || v > 1.001)) return false;
+        double du = uv[2] - uv[0], dv = uv[3] - uv[1];
+        if (du <= 0 || dv <= 0 || ArtePob.Arquivo(imagens[idx - 1]) is not { } img) return false;
+        double tw = p[2] / du, th = p[3] / dv;
+        fundo = img;
+        tile = new Rect(p[0] - uv[0] * tw - lado / 2, p[1] - uv[1] * th - lado / 2, tw, th);
+        return true;
+    }
+
+    private static double[] Numeros(JsonNode? n) => n is JsonArray a ? a.Select(x => (double?)x ?? 0).ToArray() : [];
+
+    private static void Repetir(DrawingContext dc, JsonObject c, string[] imagens)
+    {
+        var cor = Numeros(c["c"]);
+        if (cor.Length < 4) return;
+        var col = Color.FromRgb(Byte(cor[0]), Byte(cor[1]), Byte(cor[2]));
+        var alfa = Math.Clamp(cor[3], 0, 1);
+        if (alfa <= 0) return;
+        var p = Numeros(c["p"]);
+        var uv = Numeros(c["uv"]);
+        var idx = (int?)c["i"] ?? 0;
+        var caminho = idx >= 1 && idx <= imagens.Length ? imagens[idx - 1] : null;
+        if (alfa < 1) dc.PushOpacity(alfa);
+        switch ((string?)c["t"])
+        {
+            case "i" when p.Length == 4:
+                if (caminho is null) dc.DrawRectangle(Pincel(col), null, new Rect(p[0], p[1], Math.Max(0, p[2]), Math.Max(0, p[3])));
+                else Imagem(dc, caminho, col, p, uv);
+                break;
+            case "q" when p.Length == 8 && uv.Length == 8 && caminho is not null:
+                Quad(dc, caminho, col, p, uv);
+                break;
+            case "s" when p.Length == 2:
+                Texto(dc, c, col, p);
+                break;
+        }
+        if (alfa < 1) dc.Pop();
+    }
+
+    private static byte Byte(double v) => (byte)Math.Round(Math.Clamp(v, 0, 1) * 255);
+
+    private static Brush Pincel(Color c)
+    {
+        if (!Pinceis.TryGetValue(c, out var b)) Pinceis[c] = b = Congelar(new SolidColorBrush(c));
+        return b;
+    }
+
+    // DrawImage do SimpleGraphic: coordenadas de textura invertidas espelham a imagem
+    private static void Imagem(DrawingContext dc, string caminho, Color col, double[] p, double[] uv)
+    {
+        if (ArtePob.Arquivo(caminho) is not { } fonte || uv.Length < 4) return;
+        if (uv.Any(v => v < -0.001 || v > 1.001))
+        {
+            Ladrilho(dc, caminho, col, p, uv);
+            return;
+        }
+        double u1 = uv[0] * fonte.PixelWidth, v1 = uv[1] * fonte.PixelHeight, u2 = uv[2] * fonte.PixelWidth, v2 = uv[3] * fonte.PixelHeight;
+        var r = Recorte(fonte, Math.Min(u1, u2), Math.Min(v1, v2), Math.Max(u1, u2), Math.Max(v1, v2));
+        if (ArtePob.Recorte(caminho, r, col) is not { } img) return;
+        var destino = new Rect(p[0], p[1], Math.Abs(p[2]), Math.Abs(p[3]));
+        var espelhar = u2 < u1 || v2 < v1;
+        if (espelhar)
+            dc.PushTransform(new ScaleTransform(u2 < u1 ? -1 : 1, v2 < v1 ? -1 : 1, destino.X + destino.Width / 2, destino.Y + destino.Height / 2));
+        dc.DrawImage(img, destino);
+        if (espelhar) dc.Pop();
+    }
+
+    // Textura repetida (fundo da árvore): cada unidade de coordenada é uma cópia da imagem
+    private static void Ladrilho(DrawingContext dc, string caminho, Color col, double[] p, double[] uv)
+    {
+        var du = uv[2] - uv[0];
+        var dv = uv[3] - uv[1];
+        if (Math.Abs(du) < 1e-9 || Math.Abs(dv) < 1e-9) return;
+        var fonte = ArtePob.Arquivo(caminho)!;
+        if (ArtePob.Recorte(caminho, new Int32Rect(0, 0, fonte.PixelWidth, fonte.PixelHeight), col) is not { } img) return;
+        double tw = p[2] / du, th = p[3] / dv;
+        var pincel = new ImageBrush(img)
+        {
+            TileMode = TileMode.Tile,
+            ViewportUnits = BrushMappingMode.Absolute,
+            Viewport = new Rect(p[0] - uv[0] * tw, p[1] - uv[1] * th, tw, th),
+        };
+        pincel.Freeze();
+        dc.DrawRectangle(pincel, null, new Rect(p[0], p[1], p[2], p[3]));
+    }
+
+    // DrawImageQuad do SimpleGraphic: dois triângulos (1-2-3 e 1-3-4) com a textura repetida além de 0..1
+    private static void Quad(DrawingContext dc, string caminho, Color col, double[] p, double[] uv)
+    {
+        if (PincelRepetido(caminho, col) is not { } pincel) return;
+        var fonte = ArtePob.Arquivo(caminho)!;
+        Triangulo(dc, pincel, p, uv, fonte.PixelWidth, fonte.PixelHeight, 0, 1, 2);
+        Triangulo(dc, pincel, p, uv, fonte.PixelWidth, fonte.PixelHeight, 0, 2, 3);
+    }
+
+    private static readonly Dictionary<(string, Color), ImageBrush?> PinceisRepetidos = new();
+
+    private static ImageBrush? PincelRepetido(string caminho, Color col)
+    {
+        if (PinceisRepetidos.TryGetValue((caminho, col), out var pronto)) return pronto;
+        ImageBrush? b = null;
+        if (ArtePob.Arquivo(caminho) is { } fonte
+            && ArtePob.Recorte(caminho, new Int32Rect(0, 0, fonte.PixelWidth, fonte.PixelHeight), col) is { } img)
+        {
+            b = new ImageBrush(img)
+            {
+                TileMode = TileMode.Tile,
+                Stretch = Stretch.Fill,
+                ViewportUnits = BrushMappingMode.Absolute,
+                Viewport = new Rect(0, 0, fonte.PixelWidth, fonte.PixelHeight),
+            };
+            b.Freeze();
+        }
+        PinceisRepetidos[(caminho, col)] = b;
+        return b;
+    }
+
+    // Triângulo desenhado no espaço da textura e levado para a tela pela transformação afim dos três cantos
+    private static void Triangulo(DrawingContext dc, Brush pincel, double[] p, double[] uv, double W, double H, int a, int b, int c)
+    {
+        Point ta = new(uv[2 * a] * W, uv[2 * a + 1] * H), tb = new(uv[2 * b] * W, uv[2 * b + 1] * H), tc = new(uv[2 * c] * W, uv[2 * c + 1] * H);
+        double ax = tb.X - ta.X, ay = tb.Y - ta.Y, bx = tc.X - ta.X, by = tc.Y - ta.Y;
+        double ex = p[2 * b] - p[2 * a], ey = p[2 * b + 1] - p[2 * a + 1];
+        double gx = p[2 * c] - p[2 * a], gy = p[2 * c + 1] - p[2 * a + 1];
+        var det = ax * by - ay * bx;
+        if (Math.Abs(det) < 1e-9) return;
+        var m11 = (ex * by - gx * ay) / det;
+        var m21 = (gx * ax - ex * bx) / det;
+        var m12 = (ey * by - gy * ay) / det;
+        var m22 = (gy * ax - ey * bx) / det;
+        var ox = p[2 * a] - (m11 * ta.X + m21 * ta.Y);
+        var oy = p[2 * a + 1] - (m12 * ta.X + m22 * ta.Y);
+        var geo = new StreamGeometry();
+        using (var g = geo.Open())
+        {
+            g.BeginFigure(ta, true, true);
+            g.LineTo(tb, false, false);
+            g.LineTo(tc, false, false);
+        }
+        geo.Freeze();
+        dc.PushTransform(new MatrixTransform(m11, m12, m21, m22, ox, oy));
+        dc.DrawGeometry(pincel, null, geo);
+        dc.Pop();
+    }
+
+    private static Int32Rect Recorte(BitmapSource fonte, double x1, double y1, double x2, double y2)
+    {
+        var x = (int)Math.Clamp(Math.Floor(x1), 0, fonte.PixelWidth - 1);
+        var y = (int)Math.Clamp(Math.Floor(y1), 0, fonte.PixelHeight - 1);
+        var w = (int)Math.Clamp(Math.Ceiling(x2) - x, 1, fonte.PixelWidth - x);
+        var h = (int)Math.Clamp(Math.Ceiling(y2) - y, 1, fonte.PixelHeight - y);
+        return new Int32Rect(x, y, w, h);
+    }
+
+    // DrawString do PoB (ex.: frase da ascendência); a fonte Fontin do jogo não vem com o Windows
+    private static void Texto(DrawingContext dc, JsonObject c, Color col, double[] p)
+    {
+        var texto = CodigoDeCor().Replace((string?)c["x"] ?? "", "");
+        var altura = (double?)c["h"] ?? 16;
+        if (texto.Length == 0 || altura <= 0) return;
+        var fonte = (string?)c["f"] ?? "";
+        var ft = new FormattedText(texto, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            new Typeface(new FontFamily("Georgia"), fonte.Contains("ITALIC") ? FontStyles.Italic : FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
+            altura, Pincel(col), 1.0);
+        var x = (string?)c["a"] switch
+        {
+            "CENTER" or "CENTER_X" => p[0] - ft.Width / 2,
+            "RIGHT" or "RIGHT_X" => p[0] - ft.Width,
+            _ => p[0],
+        };
+        dc.DrawText(ft, new Point(x, p[1]));
+    }
+
+    // Raio de acerto do mouse, no tamanho das molduras do PoB
+    private static double Raio(Nodo n) => n.Tipo switch
+    {
+        "Keystone" => 110,
+        "Notable" or "Socket" => 77,
+        "Mastery" => 70,
+        "ClassStart" or "AscendClassStart" => 80,
+        _ => 52,
+    };
+
+    // Ajusta o zoom para mostrar a parte alocada da árvore.
+    public void Enquadrar()
+    {
+        var foco = _nodos.Where(n => n.Alocado && !n.Asc).ToList();
+        if (foco.Count == 0) foco = _nodos;
+        if (foco.Count == 0 || ActualWidth < 10 || ActualHeight < 10) return;
+        _precisaEnquadrar = false;
+        PararVoo();
+        double minX = foco.Min(n => n.X) - 600, maxX = foco.Max(n => n.X) + 600;
+        double minY = foco.Min(n => n.Y) - 600, maxY = foco.Max(n => n.Y) + 600;
+        _escala = Math.Min(ActualWidth / (maxX - minX), ActualHeight / (maxY - minY));
+        _deslocamento = new Vector(
+            ActualWidth / 2 - (minX + maxX) / 2 * _escala,
+            ActualHeight / 2 - (minY + maxY) / 2 * _escala);
+        DesenharCamadaArvore();
+    }
+
+    protected override void OnRenderSizeChanged(SizeChangedInfo info)
+    {
+        base.OnRenderSizeChanged(info);
+        // A aba pode estar escondida quando a build carrega; enquadra quando ganhar tamanho
+        if (_precisaEnquadrar || info.PreviousSize.Width < 10) Enquadrar();
+        else PedirRedesenho();
+        DesenharDica();
+    }
+
+    protected override void OnDpiChanged(DpiScale antigo, DpiScale novo)
+    {
+        base.OnDpiChanged(antigo, novo);
+        _textoAviso = null;
+        PedirRedesenho();
+        DesenharDica();
+    }
+
+    // O elemento em si só pinta o preto de trás; nunca muda
+    protected override void OnRender(DrawingContext dc) => dc.DrawRectangle(Fundo, null, new Rect(RenderSize));
+
+    // Camada leve: aviso fixo e dica do nodo sob o mouse
+    private void DesenharDica()
+    {
+        var ppd = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        _textoAviso ??= Formatar(_mensagem, 13, CorAviso, ppd);
+        using var dc = _camadaDica.RenderOpen();
+        dc.DrawRoundedRectangle(FundoDica, BordaDica, new Rect(8, 8, _textoAviso.Width + 16, _textoAviso.Height + 10), 4, 4);
+        dc.DrawText(_textoAviso, new Point(16, 13));
+        if (_sobMouse is null || _textosDica.Count == 0) return;
+        var largura = _textosDica.Max(t => t.Width) + 16;
+        var altura = _textosDica.Sum(t => t.Height) + 12;
+        var x = Math.Max(4, Math.Min(_posMouse.X + 16, ActualWidth - largura - 4));
+        var y = Math.Max(4, Math.Min(_posMouse.Y + 16, ActualHeight - altura - 4));
+        dc.DrawRoundedRectangle(FundoDica, BordaDica, new Rect(x, y, largura, altura), 4, 4);
+        var yy = y + 6;
+        foreach (var t in _textosDica)
+        {
+            dc.DrawText(t, new Point(x + 8, yy));
+            yy += t.Height;
+        }
+    }
+
+    // Nome, texto do nodo, joia equipada (cor da raridade) e as condições da configuração do PoB
+    private static List<FormattedText> LinhasDaDica(Nodo n, double ppd, bool travado, IReadOnlyList<(string Texto, Brush Cor)>? comparacao)
+    {
+        var r = new List<FormattedText> { Formatar(n.Nome, 14, CorTitulo, ppd) };
+        if (!n.Asc && n.Tipo is not ("ClassStart" or "AscendClassStart"))
+            r.Add(Formatar(Textos.T(travado ? "travadoSim" : "travadoDica"), 11, travado ? CorTitulo : CorAviso, ppd));
+        r.AddRange(n.Texto.Select(t => Formatar(t, 12, CorTexto, ppd)));
+        if (n.Cluster is { } cl) r.Add(Formatar(Textos.T("deCluster", cl), 12, CorAviso, ppd));
+        if (n.Joia is { } j)
+        {
+            r.Add(Formatar(" ", 6, CorTexto, ppd));
+            r.Add(Formatar(j.Nome, 14, j.Cor, ppd));
+            r.AddRange(j.Mods.Select(m => Formatar(m, 12, CorTexto, ppd)));
+            var impacto = Comparar.Impacto(n.Impacto);
+            if (impacto.Count > 0)
+            {
+                r.Add(Formatar(" ", 6, CorTexto, ppd));
+                r.Add(Formatar(Textos.T("joiaImpacto"), 12, CorAviso, ppd));
+                r.AddRange(impacto.Select(v => Formatar("  " + v.Texto, 12, v.Cor, ppd)));
+            }
+        }
+        else if (n.Tipo == "Socket")
+        {
+            r.Add(Formatar(Textos.T("soqueteVazio"), 12, CorAviso, ppd));
+        }
+        r.AddRange(n.Condicoes.Select(c => Formatar(c.Texto, 12, c.Cor, ppd)));
+        if (n.NaoCalcula.Length > 0)
+        {
+            r.Add(Formatar(Textos.T("naoCalcula"), 12, CorNaoCalcula, ppd));
+            r.AddRange(n.NaoCalcula.Select(t => Formatar("  " + t, 12, CorNaoCalcula, ppd)));
+        }
+        if (n.Tipo is "ClassStart" or "AscendClassStart") return r;
+        r.Add(Formatar(" ", 6, CorTexto, ppd));
+        if (comparacao is null) r.Add(Formatar(Textos.T("calculando"), 12, CorAviso, ppd));
+        else r.AddRange(comparacao.Select(c => Formatar(c.Texto, c.Texto.EndsWith(':') ? 12 : 13, c.Cor, ppd)));
+        return r;
+    }
+
+    private static FormattedText Formatar(string s, double tamanho, Brush cor, double ppd) =>
+        new(s, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Fonte, tamanho, cor, ppd);
+
+    private Point ParaMundo(Point tela) => new((tela.X - _deslocamento.X) / _escala, (tela.Y - _deslocamento.Y) / _escala);
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        PararVoo();
+        var p = e.GetPosition(this);
+        var mundo = ParaMundo(p);
+        var fator = e.Delta > 0 ? 1.2 : 1 / 1.2;
+        _escala = Math.Clamp(_escala * fator, 0.01, 1.5);
+        _deslocamento = new Vector(p.X - mundo.X * _escala, p.Y - mundo.Y * _escala);
+        PedirRedesenho();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        Focus();
+        if (e.ClickCount == 2)
+        {
+            Enquadrar();
+            return;
+        }
+        PararVoo();
+        _arrasteInicio = e.GetPosition(this);
+        _deslocamentoInicio = _deslocamento;
+        CaptureMouse();
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        _arrasteInicio = null;
+        ReleaseMouseCapture();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        _posMouse = e.GetPosition(this);
+        if (_arrasteInicio is { } inicio)
+        {
+            _deslocamento = _deslocamentoInicio + (_posMouse - inicio);
+            PedirRedesenho();
+            return;
+        }
+        // Só conta como "em cima" dentro do nodo (mínimo de 6 px na tela quando a árvore está pequena)
+        var mundo = ParaMundo(_posMouse);
+        var minimo = 6 / _escala;
+        Nodo? achado = null;
+        var melhor = double.MaxValue;
+        foreach (var n in _nodos)
+        {
+            var dx = n.X - mundo.X;
+            var dy = n.Y - mundo.Y;
+            var d = dx * dx + dy * dy;
+            var r = Math.Max(Raio(n), minimo);
+            if (d < r * r && d < melhor)
+            {
+                melhor = d;
+                achado = n;
+            }
+        }
+        if (achado != _sobMouse)
+        {
+            _sobMouse = achado;
+            if (achado is null)
+            {
+                _textosDica = new();
+                DesenharDica();
+            }
+            else
+            {
+                RefazerDica();
+                if (achado.Tipo is not ("ClassStart" or "AscendClassStart")) NodoSobMouse?.Invoke(achado.Id);
+            }
+        }
+        else if (achado is not null)
+        {
+            DesenharDica();
+        }
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        var passo = e.Key switch { Key.Left or Key.Up or Key.PageUp => -1, Key.Right or Key.Down or Key.PageDown or Key.Space => 1, _ => 0 };
+        if (passo == 0 || PassoPedido is null) return;
+        PassoPedido(passo);
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        if (_sobMouse is null) return;
+        _sobMouse = null;
+        DesenharDica();
+    }
+}

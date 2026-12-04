@@ -1,0 +1,425 @@
+-- Comandos que o app pede ao motor
+---@diagnostic disable: lowercase-global
+
+local json = require("dkjson")
+local otimizador = dofile(MOTOR_DIR .. "/otimizador.lua")
+local desenho = dofile(MOTOR_DIR .. "/desenho.lua")
+
+local main = launch.main
+
+local function buildAtual()
+	return main.modes["BUILD"]
+end
+
+local function esquecerOriginal()
+	local b = main.modes["BUILD"]
+	if b then
+		b.__specOriginal, b.__saidaOriginal, b.__passos, b.__guiaAntes, b.__guiaDepois = nil, nil, nil, nil, nil
+	end
+end
+
+local function avancarQuadros()
+	runCallback("OnFrame")
+	if launch.promptMsg then
+		local msg = launch.promptMsg
+		launch.promptMsg = nil
+		error(msg, 0)
+	end
+end
+
+local comandos = { }
+
+function comandos.versao()
+	return { pob = launch.versionNumber, ramo = launch.versionBranch }
+end
+
+function comandos.carregar_xml(args)
+	-- O PoB reaproveita o mesmo objeto de build: a árvore e as stats originais da build anterior saem
+	esquecerOriginal()
+	main:SetMode("BUILD", false, args.nome or "Build", args.xml)
+	avancarQuadros()
+	local build = buildAtual()
+	if not build or not build.spec then
+		error("O Path of Building não conseguiu abrir esta build.", 0)
+	end
+	build.buildFlag = true
+	avancarQuadros()
+	return otimizador.resumo(build)
+end
+
+-- Mesmo fluxo da aba Import do PoB; xmlBase mantém a configuração de uma build salva
+function comandos.importar_personagem(args)
+	-- O PoB reaproveita o mesmo objeto de build: a árvore e as stats originais da build anterior saem
+	esquecerOriginal()
+	main:SetMode("BUILD", false, args.nome or "Personagem", args.xmlBase)
+	avancarQuadros()
+	local build = buildAtual()
+	local charData = copyTable(args.personagem or { })
+	charData.equipment = args.itens and args.itens.items or { }
+	charData.guardian = args.itens and args.itens.guardian
+	build.importTab:ImportItemsAndSkills(charData, true, true, false)
+	local passivas = args.passivas or { }
+	passivas.bandit_choice = passivas.bandit_choice or build.configTab.input.bandit
+	passivas.pantheon_major = passivas.pantheon_major or build.configTab.input.pantheonMajorGod
+	passivas.pantheon_minor = passivas.pantheon_minor or build.configTab.input.pantheonMinorGod
+	charData.passives = passivas
+	charData.jewels = passivas.items
+	build.importTab:ImportPassiveTreeAndJewels(charData, true)
+	build.buildFlag = true
+	avancarQuadros()
+	avancarQuadros()
+	return otimizador.resumo(build)
+end
+
+-- Todos os números de primeiro nível da saída principal do PoB, para conferência
+function comandos.saida()
+	local r = { }
+	for k, v in pairs(buildAtual().calcsTab.mainOutput) do
+		if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then
+			r[k] = v
+		end
+	end
+	return r
+end
+
+-- Itens, joias, ascendência e conexão da árvore, para checar que a otimização só mexeu na árvore
+function comandos.verificar_arvore()
+	local build = buildAtual()
+	local spec = build.spec
+	local itens = { }
+	for nome, slot in pairs(build.itemsTab.slots) do
+		local item = build.itemsTab.items[slot.selItemId]
+		if item and not slot.nodeId then
+			itens[nome] = item.raw
+		end
+	end
+	local joias = { }
+	for nodeId, itemId in pairs(spec.jewels) do
+		local item = build.itemsTab.items[itemId]
+		if item and spec.allocNodes[nodeId] then
+			joias[tostring(nodeId)] = item.raw
+		end
+	end
+	local ascendencia, alcancados, fila = { }, { }, { }
+	for id, node in pairs(spec.allocNodes) do
+		if node.ascendancyName then
+			table.insert(ascendencia, id)
+		end
+		if node.type == "ClassStart" or node.type == "AscendClassStart" then
+			alcancados[node] = true
+			table.insert(fila, node)
+		end
+	end
+	table.sort(ascendencia)
+	while #fila > 0 do
+		local node = table.remove(fila)
+		for _, outro in ipairs(node.linked or { }) do
+			if outro.alloc and not alcancados[outro] then
+				alcancados[outro] = true
+				table.insert(fila, outro)
+			end
+		end
+	end
+	local desconectados = { }
+	for id, node in pairs(spec.allocNodes) do
+		local viaJoia = false
+		for _, leap in ipairs(node.intuitiveLeapLikesAffecting or { }) do
+			if leap.alloc then viaJoia = true end
+		end
+		local maestriaOk = false
+		if node.type == "Mastery" and node.group then
+			for _, outro in pairs(spec.allocNodes) do
+				if outro.group == node.group and outro.type == "Notable" then maestriaOk = true end
+			end
+		end
+		if not alcancados[node] and not viaJoia and not maestriaOk then
+			table.insert(desconectados, { id = id, nome = node.dn or node.name, tipo = node.type })
+		end
+	end
+	local usados, ascUsados = spec:CountAllocNodes()
+	return {
+		classe = spec.curClassName,
+		ascendencia = spec.curAscendClassName,
+		pontosUsados = usados,
+		pontosAscendencia = ascUsados,
+		nodosAscendencia = ascendencia,
+		itens = itens,
+		joias = joias,
+		desconectados = desconectados,
+		nivel = build.characterLevel,
+	}
+end
+
+function comandos.resumo()
+	return otimizador.resumo(buildAtual())
+end
+
+function comandos.otimizar(args)
+	return otimizador.otimizar(buildAtual(), args, avancarQuadros)
+end
+
+function comandos.arvore()
+	return otimizador.arvore(buildAtual())
+end
+
+function comandos.candidatos(args)
+	return otimizador.candidatos(buildAtual(), args)
+end
+
+-- De onde vem uma stat do jogador, como na aba Calcs do PoB (usado para diagnóstico)
+function comandos.composicao(args)
+	local env = buildAtual().calcsTab.mainEnv
+	local r = { }
+	for _, linha in ipairs(env.player.modDB:Tabulate(nil, nil, args.stat)) do
+		local m = linha.mod
+		table.insert(r, { tipo = m.type, valor = type(linha.value) == "number" and linha.value or tostring(linha.value), fonte = m.source })
+	end
+	return r
+end
+
+-- Tentativas do PoB de gravar na própria pasta que o host.lua descartou
+function comandos.gravacoes_bloqueadas()
+	return gravacoesBloqueadas
+end
+
+-- Chamadas de desenho da árvore feitas pelo próprio PoB; depois de otimizar, no modo de comparação dele
+function comandos.desenhar_arvore()
+	local build = buildAtual()
+	local original = build.__specOriginal
+	if not original then
+		return desenho.desenhar(build, nil)
+	end
+	-- Principal = original e comparada = otimizada: o PoB pinta de vermelho o que sai e de verde o que entra
+	local atual = build.spec
+	build.spec = original
+	local ok, r = pcall(desenho.desenhar, build, atual)
+	build.spec = atual
+	if not ok then
+		error(r, 0)
+	end
+	return r
+end
+
+-- Imagem que o PoB repete no fundo da janela (main:DrawBackground), para o app usar a mesma
+function comandos.arte_interface()
+	local arvore = main.tree and main.tree[latestTreeVersion]
+	local assets = arvore and arvore.assets or { }
+	local fundo = assets.Background2 or assets.Background1
+	return { fundo = fundo and fundo.handle and fundo.handle.caminho or nil }
+end
+
+-- Cópia da árvore só para desenhar um passo do guia; a árvore da build não muda e não recalcula
+local function specDoPasso(build, chave, estado)
+	local s = build[chave]
+	if not s or s.treeVersion ~= build.spec.treeVersion then
+		s = new("PassiveSpec"):PassiveSpec(build, build.spec.treeVersion)
+		build[chave] = s
+	end
+	s:RestoreUndoState(estado)
+	s.jewels = copyTable(build.spec.jewels)
+	s:BuildClusterJewelGraphs()
+	return s
+end
+
+-- Dica do nodo igual à do PoB (PassiveTreeView:AddNodeTooltip): o que ganha ou perde ao alocar ou tirar,
+-- montada pela própria função do PoB (AddStatComparesToTooltip) numa dica que só guarda as linhas
+local function linhasDeComparacao(build, base, saida, titulo, pontos)
+	local linhas = { }
+	local dica = {
+		AddLine = function(_, _, texto)
+			for l in tostring(texto):gmatch("[^\n]+") do
+				table.insert(linhas, l)
+			end
+		end,
+		AddSeparator = function() end,
+	}
+	local n = build:AddStatComparesToTooltip(dica, base, saida, titulo, pontos)
+	return n > 0 and linhas or nil
+end
+
+function comandos.dica_nodo(args)
+	local build = buildAtual()
+	local passos = build.__passos
+	local n = tonumber(args.passo)
+	local spec = build.spec
+	if n and passos then
+		if n == 0 and build.__specOriginal then
+			spec = build.__specOriginal
+		elseif n >= 1 and n < #passos then
+			spec = specDoPasso(build, "__guiaAntes", passos[n])
+		end
+	end
+	local atual = build.spec
+	build.spec = spec
+	local ok, r = pcall(function()
+		local node = spec.nodes[tonumber(args.nodo)]
+		if not node then
+			return { }
+		end
+		local calcFunc = build.calcsTab:GetMiscCalculator(build)
+		local base = calcFunc({ })
+		local caminho = (node.alloc and node.depends) or node.path or { }
+		local nosCaminho = { }
+		for _, x in pairs(caminho) do
+			nosCaminho[x] = true
+		end
+		local concedido = build.calcsTab.mainEnv.grantedPassives[node.id]
+		local saidaNodo, saidaCaminho
+		if node.alloc then
+			saidaNodo = calcFunc({ removeNodes = { [node] = true } })
+			if #caminho > 1 then
+				saidaCaminho = calcFunc({ removeNodes = nosCaminho })
+			end
+		elseif concedido then
+			saidaNodo = calcFunc({ removeNodes = { [node.id] = true } })
+		elseif node.type == "Mastery" then
+			return { alocado = false, pontos = node.pathDist }
+		else
+			saidaNodo = calcFunc({ addNodes = { [node] = true } })
+			if #caminho > 1 then
+				saidaCaminho = calcFunc({ addNodes = nosCaminho })
+			end
+		end
+		local r = {
+			alocado = node.alloc or false,
+			pontos = node.alloc and #(node.depends or { }) or node.pathDist,
+			nodo = linhasDeComparacao(build, base, saidaNodo, node.alloc and "^7Unallocating this node will give you:"
+				or concedido and "^7This node is granted by an item. Removing it will give you:" or "^7Allocating this node will give you:"),
+		}
+		if saidaCaminho then
+			r.caminho = linhasDeComparacao(build, base, saidaCaminho, node.alloc and "^7Unallocating this node and all nodes depending on it will give you:"
+				or "^7Allocating this node and all nodes leading to it will give you:", #caminho)
+		end
+		return r
+	end)
+	build.spec = atual
+	if not ok then
+		error(r, 0)
+	end
+	return r
+end
+
+-- Passo N do guia: o PoB compara a árvore antes e depois da troca N (vermelho sai, verde entra)
+-- Passo 0 = árvore original sozinha; fora da lista = original comparada com o resultado final
+function comandos.desenhar_passo(args)
+	local build = buildAtual()
+	local passos = build.__passos
+	local n = tonumber(args.passo) or 0
+	if n == 0 and passos and build.__specOriginal then
+		local atual = build.spec
+		build.spec = build.__specOriginal
+		local ok, r = pcall(desenho.desenhar, build, nil)
+		build.spec = atual
+		if not ok then
+			error(r, 0)
+		end
+		return r
+	end
+	if not passos or n < 1 or n >= #passos then
+		return comandos.desenhar_arvore()
+	end
+	local antes = specDoPasso(build, "__guiaAntes", passos[n])
+	local depois = specDoPasso(build, "__guiaDepois", passos[n + 1])
+	local atual = build.spec
+	build.spec = antes
+	local ok, r = pcall(desenho.desenhar, build, depois)
+	build.spec = atual
+	if not ok then
+		error(r, 0)
+	end
+	return r
+end
+
+local painel = dofile(MOTOR_DIR .. "/painel.lua")
+
+-- Barra lateral de stats do PoB para a árvore atual
+function comandos.painel()
+	return painel.stats(buildAtual())
+end
+
+-- Aba Configuration do PoB
+function comandos.config()
+	return painel.config(buildAtual())
+end
+
+-- Muda opções da configuração (como na aba do PoB) e recalcula
+function comandos.definir_config(args)
+	local build = buildAtual()
+	for _, item in ipairs(args.mudancas or { }) do
+		painel.definirConfig(build, item.var, item.valor)
+	end
+	avancarQuadros()
+	avancarQuadros()
+	return otimizador.resumo(build)
+end
+
+-- Quanto muda a build com uma opção da configuração, sem deixar a mudança aplicada
+local function simular(build, var, valor)
+	local tab = build.configTab
+	local set = tab.configSets and tab.configSets[tab.activeConfigSetId]
+	local input = set and set.input or tab.input
+	local antes = input[var]
+	painel.definirConfig(build, var, valor)
+	avancarQuadros()
+	avancarQuadros()
+	local depois = otimizador.resumo(build).stats
+	painel.definirConfig(build, var, antes)
+	avancarQuadros()
+	avancarQuadros()
+	return depois
+end
+
+function comandos.simular_config(args)
+	local build = buildAtual()
+	local antes = otimizador.resumo(build).stats
+	return { antes = antes, depois = simular(build, args.var, args.valor) }
+end
+
+-- Para cada opção de marcar que a build usa e está desligada: as stats com ela ligada
+function comandos.ganhos_config(args)
+	local build = buildAtual()
+	local antes = otimizador.resumo(build).stats
+	local r, vistos = { }, { }
+	for _, var in ipairs(args.vars or { }) do
+		if not vistos[var] and #r < 12 then
+			vistos[var] = true
+			table.insert(r, { var = var, depois = simular(build, var, true) })
+		end
+	end
+	return { antes = antes, opcoes = r }
+end
+
+-- Aba Calcs do PoB
+function comandos.calculos()
+	return painel.calculos(buildAtual())
+end
+
+function comandos.exportar_xml()
+	local build = buildAtual()
+	return { xml = build:SaveDB("code") }
+end
+
+function Motor_Comando(linha)
+	local args, _, erroJson = json.decode(linha)
+	if not args then
+		return json.encode({ tipo = "resposta", ok = false, erro = "JSON inválido: " .. tostring(erroJson) })
+	end
+	local fn = comandos[args.cmd]
+	if not fn then
+		return json.encode({ tipo = "resposta", id = args.id, ok = false, erro = "Comando desconhecido: " .. tostring(args.cmd) })
+	end
+	local ok, resultado = xpcall(fn, function(e)
+		if type(e) == "string" and not e:find("\n") then
+			return e .. "\n" .. debug.traceback("", 2)
+		end
+		return tostring(e)
+	end, args)
+	if not ok then
+		return json.encode({ tipo = "resposta", id = args.id, cmd = args.cmd, ok = false, erro = resultado })
+	end
+	return json.encode({ tipo = "resposta", id = args.id, cmd = args.cmd, ok = true, dados = resultado })
+end
+
+function Motor_Evento(tabela)
+	__host_evento(json.encode(tabela))
+end

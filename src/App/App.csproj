@@ -1,0 +1,48 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <AssemblyName>PathOfOptimizing</AssemblyName>
+    <RootNamespace>Otimizador.App</RootNamespace>
+    <Product>Path of Optimizing</Product>
+    <Version>1.0.0</Version>
+    <AssemblyTitle>Path of Optimizing</AssemblyTitle>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+    <!-- Main próprio: o mesmo .exe abre a janela ou, com o argumento motor, vira o motor de cálculo -->
+    <StartupObject>Otimizador.App.Inicio</StartupObject>
+    <!-- O Motor.dll roda dentro deste .exe, então não precisa ser self-contained igual -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+  </PropertyGroup>
+
+  <!-- Publicação: um .exe único, com o .NET dentro, para só abrir -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>pt-BR;en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- O motor roda como processo separado; vai para a mesma pasta do app. -->
+    <ProjectReference Include="..\Motor\Motor.csproj" />
+    <!-- Scripts do motor dentro do .exe; extraídos para a pasta do usuário ao iniciar -->
+    <!-- Liberation Sans: a mesma fonte "VAR" do PoB, com acentos (licença SIL OFL em Fontes/) -->
+    <Resource Include="Fontes\*.ttf" />
+    <EmbeddedResource Include="..\Motor\lua\*.lua" LogicalName="lua/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Sobras do Motor referenciado: tudo já está dentro do .exe -->
+  <Target Name="LimparSobrasDoMotor" AfterTargets="Publish">
+    <Delete Files="$(PublishDir)Motor.deps.json;$(PublishDir)Motor.pdb;$(PublishDir)Motor.runtimeconfig.json" />
+  </Target>
+
+</Project>
