@@ -351,6 +351,9 @@ public sealed partial class ArvoreView : FrameworkElement
 
     public event Action<int>? NodoAlternado;
 
+    // Clique esquerdo sem arrastar em cima de um nodo: tira ou coloca o ponto
+    public event Action<int>? NodoClicado;
+
     public void DefinirTravados(IEnumerable<int> ids)
     {
         _travadosIds = ids.ToHashSet();
@@ -766,7 +769,8 @@ public sealed partial class ArvoreView : FrameworkElement
         Focus();
         if (e.ClickCount == 2)
         {
-            Enquadrar();
+            // Duplo clique no vazio enquadra; em cima de nodo o primeiro clique já editou
+            if (_sobMouse is null) Enquadrar();
             return;
         }
         PararVoo();
@@ -777,8 +781,11 @@ public sealed partial class ArvoreView : FrameworkElement
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
+        var inicio = _arrasteInicio;
         _arrasteInicio = null;
         ReleaseMouseCapture();
+        if (inicio is { } i && (e.GetPosition(this) - i).Length < 4 && _sobMouse is { } n && n.Tipo is not ("ClassStart" or "AscendClassStart"))
+            NodoClicado?.Invoke(n.Id);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)

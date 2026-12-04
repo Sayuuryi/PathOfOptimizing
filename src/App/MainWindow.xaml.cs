@@ -63,6 +63,7 @@ public partial class MainWindow : Window
         PreencherObjetivos(0);
         Arvore.PassoPedido += d => Navegar(d);
         Arvore.NodoAlternado += AlternarProtegido;
+        Arvore.NodoClicado += id => _ = EditarNodoAsync(id);
         Arvore.NodoSobMouse += id =>
         {
             _dicaPendente = id;
@@ -86,6 +87,7 @@ public partial class MainWindow : Window
             if (e.Key is Key.OemPlus or Key.Add) { MudarEscala(+0.1); e.Handled = true; }
             else if (e.Key is Key.OemMinus or Key.Subtract) { MudarEscala(-0.1); e.Handled = true; }
             else if (e.Key is Key.D0 or Key.NumPad0) { DefinirEscala(1); e.Handled = true; }
+            else if (e.Key == Key.Z && e.OriginalSource is not TextBox) { _ = DesfazerEdicaoAsync(); e.Handled = true; }
         };
         _iniciado = true;
     }
@@ -471,6 +473,7 @@ public partial class MainWindow : Window
             // Voltar à árvore original (mesmo XML) mantém a configuração mudada aqui como não salva
             var mesmaBuild = xml == _xmlOriginal;
             if (!mesmaBuild) _configNaoSalva = false;
+            if (!mesmaBuild && !_desfazendo) _desfazerArvore.Clear();
             _caminhoBuild = caminho ?? (mesmaBuild ? _caminhoBuild : null);
             _xmlOriginal = xml;
             _nomeBuild = nome;
@@ -511,6 +514,102 @@ public partial class MainWindow : Window
         Status(T("stCarregada", _nomeBuild));
         if (AbaCalculos.IsChecked == true) await CarregarCalculosAsync();
         await AtualizarEquipamentoAsync(forcar: true);
+    }
+
+    // Edição à mão: cada clique guarda a build de antes para o Ctrl+Z
+    private readonly List<string> _desfazerArvore = [];
+    private bool _desfazendo;
+
+    private async Task EditarNodoAsync(int id)
+    {
+        if (_ocupado || _xmlOriginal is null) return;
+        // Com guia aberto, a edição vale para a árvore otimizada, que passa a ser a build aberta
+        if (_arvoreAlterada && !Controles.Pergunta.Confirmar(this, T("editarOtimizadaTitulo"), T("editarOtimizadaTexto"), T("editar"), T("cancelar"))) return;
+        try
+        {
+            JsonNode? efeito = null;
+            var m = await _motor.EnviarAsync("opcoes_maestria", new JsonObject { ["nodo"] = id });
+            if ((bool?)m?["maestria"] == true)
+            {
+                var opcoes = (m!["opcoes"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+                if (opcoes.Count == 0)
+                {
+                    Status(T("maestriaSemOpcao"));
+                    return;
+                }
+                var textos = opcoes.Select(o => (string?)o["texto"] ?? "?").Append(T("cancelar")).ToArray();
+                var escolha = Controles.Pergunta.Escolher(this, (string?)m["nome"] ?? T("maestria"), T("escolhaMaestria"), textos);
+                if (escolha >= opcoes.Count) return;
+                efeito = (int?)opcoes[escolha]["id"];
+            }
+            Ocupado(true);
+            var antes = _arvoreAlterada ? (string?)(await _motor.EnviarAsync("exportar_xml"))?["xml"] ?? _xmlOriginal : _xmlOriginal;
+            var resumo = await _motor.EnviarAsync("editar_nodo", new JsonObject { ["nodo"] = id, ["efeito"] = efeito });
+            _desfazerArvore.Add(antes);
+            if (_desfazerArvore.Count > 50) _desfazerArvore.RemoveAt(0);
+            _xmlOriginal = (string?)(await _motor.EnviarAsync("exportar_xml"))?["xml"] ?? _xmlOriginal;
+            _configNaoSalva = true;
+            await AposEditarArvoreAsync(resumo!);
+            var usados = (int?)resumo!["pontosUsados"] ?? 0;
+            var maximo = (int?)resumo["pontosMaximos"] ?? 0;
+            Status(T((bool?)resumo["alocado"] == true ? "nodoColocado" : "nodoTirado", (string?)resumo["nodoNome"] ?? "?")
+                + (usados > maximo && maximo > 0 ? " " + T("pontosDemais", usados, maximo) : ""));
+        }
+        catch (Exception ex) when (ex is MotorException or InvalidOperationException)
+        {
+            MostrarErro(ex, T("erroEditar"));
+        }
+        finally
+        {
+            Ocupado(false);
+        }
+    }
+
+    // Árvore mudou à mão: o guia (se havia) fecha, stats e desenho são refeitos sem mexer na câmera
+    private async Task AposEditarArvoreAsync(JsonNode resumo)
+    {
+        _arvoreAlterada = false;
+        _arvoreNaoSalva = false;
+        _trocas.Clear();
+        _eventosTroca.Clear();
+        _resultadoFinal = null;
+        _statsOriginais = resumo["stats"];
+        _painelOriginal = resumo["painel"] as JsonArray;
+        _calculosSujos = true;
+        MostrarResumo(resumo);
+        ReiniciarPassos();
+        await RecarregarArvoreAsync(enquadrar: false);
+        await MostrarPassoAsync(_passos[0], animar: false, forcar: true, mover: false);
+        ListaPassos.SelectedIndex = 0;
+        MensagemArvore("msgArvoreEditada");
+        if (AbaCalculos.IsChecked == true) await CarregarCalculosAsync();
+        await AtualizarEquipamentoAsync(forcar: true);
+    }
+
+    private async Task DesfazerEdicaoAsync()
+    {
+        if (_ocupado || _desfazerArvore.Count == 0) return;
+        var xml = _desfazerArvore[^1];
+        _desfazerArvore.RemoveAt(_desfazerArvore.Count - 1);
+        Ocupado(true);
+        try
+        {
+            _desfazendo = true;
+            var resumo = await _motor.EnviarAsync("carregar_xml", new JsonObject { ["xml"] = xml, ["nome"] = _nomeBuild });
+            _xmlOriginal = xml;
+            _configNaoSalva = true;
+            await AposEditarArvoreAsync(resumo!);
+            Status(T("edicaoDesfeita", _desfazerArvore.Count));
+        }
+        catch (Exception ex) when (ex is MotorException or InvalidOperationException)
+        {
+            MostrarErro(ex, T("erroEditar"));
+        }
+        finally
+        {
+            _desfazendo = false;
+            Ocupado(false);
+        }
     }
 
     // Nodos protegidos (clique direito na árvore), guardados por build nas preferências
@@ -1083,7 +1182,7 @@ public partial class MainWindow : Window
     private static (string Chave, int Passo) CenaDoPasso(PassoVM p) => p.EhFinal ? ("final", -1) : ($"p{p.Indice}", p.Indice);
 
     // Painel, estatísticas e câmera mudam na hora; o desenho do PoB chega logo depois (e fica em cache)
-    private async Task MostrarPassoAsync(PassoVM p, bool animar = true, bool forcar = false)
+    private async Task MostrarPassoAsync(PassoVM p, bool animar = true, bool forcar = false, bool mover = true)
     {
         if (ReferenceEquals(p, _passoAtual) && !forcar) return;
         _passoAtual = p;
@@ -1100,7 +1199,7 @@ public partial class MainWindow : Window
         Arvore.DefinirMarcas(sai, entra);
         PainelPasso.UpdateLayout();
         Arvore.Cobertura = new Thickness(0, 44, 0, PainelPasso.Visibility == Visibility.Visible ? PainelPasso.ActualHeight + 20 : 0);
-        Arvore.IrPara(sai.Concat(entra).ToList(), animar);
+        if (mover) Arvore.IrPara(sai.Concat(entra).ToList(), animar);
 
         // Durante a otimização o motor está ocupado; o desenho vem quando ela terminar
         if (_ocupado && !forcar) return;

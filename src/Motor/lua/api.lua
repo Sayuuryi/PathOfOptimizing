@@ -394,6 +394,67 @@ function comandos.ganhos_config(args)
 	return { antes = antes, opcoes = r }
 end
 
+-- Clique num nodo, como na árvore do PoB: alocado sai (com o que depende dele), livre entra pelo caminho mais curto
+local function nodoEditavel(build, id)
+	local node = build.spec.nodes[tonumber(id)]
+	if not node then
+		error("Nodo desconhecido", 0)
+	end
+	if node.type == "ClassStart" or node.type == "AscendClassStart" then
+		error("O início da classe não sai da árvore", 0)
+	end
+	return node
+end
+
+-- Maestria livre: os efeitos que ainda não foram escolhidos em outra maestria igual (mesma regra do PoB)
+function comandos.opcoes_maestria(args)
+	local build = buildAtual()
+	local node = nodoEditavel(build, args.nodo)
+	if node.alloc or node.type ~= "Mastery" or not node.masteryEffects then
+		return { maestria = false }
+	end
+	local opcoes = { }
+	for _, efeito in ipairs(node.masteryEffects) do
+		local usado = isValueInTable(build.spec.masterySelections, efeito.effect)
+		if not usado or usado == node.id then
+			table.insert(opcoes, { id = efeito.effect, texto = table.concat(efeito.stats, " / ") })
+		end
+	end
+	return { maestria = true, nome = node.name, opcoes = opcoes }
+end
+
+function comandos.editar_nodo(args)
+	local build = buildAtual()
+	local spec = build.spec
+	local node = nodoEditavel(build, args.nodo)
+	local nome = node.dn or node.name
+	if node.alloc then
+		spec:DeallocNode(node)
+	else
+		if not node.path then
+			error("Esse nodo não tem caminho até a árvore", 0)
+		end
+		if node.type == "Mastery" and node.masteryEffects then
+			local efeito = tonumber(args.efeito)
+			if not efeito then
+				error("Escolha o efeito da maestria", 0)
+			end
+			spec.masterySelections[node.id] = efeito
+		end
+		spec:AllocNode(node)
+	end
+	spec:AddUndoState()
+	build.buildFlag = true
+	-- A árvore editada vira a nova base de comparação
+	esquecerOriginal()
+	avancarQuadros()
+	avancarQuadros()
+	local r = otimizador.resumo(build)
+	r.nodoNome = nome
+	r.alocado = node.alloc and true or false
+	return r
+end
+
 -- Abas Items e Skills do PoB: ver e mudar o que entra no cálculo
 local equipamento = dofile(MOTOR_DIR .. "/equipamento.lua")
 
