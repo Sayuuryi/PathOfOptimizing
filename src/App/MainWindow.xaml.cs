@@ -638,7 +638,6 @@ public partial class MainWindow : Window
             MensagemArvore("msgArvoreEditada");
             var usados = (int?)resumo["pontosUsados"] ?? 0;
             var maximo = (int?)resumo["pontosMaximos"] ?? 0;
-            if (usados > maximo && maximo > 0) Status(T("pontosDemais", usados, maximo));
             // O resto (XML da build, Cálculos, Itens/Gemas) espera os cliques pararem, para não atrasar o próximo
             _xmlPendente = true;
             await Task.Delay(400);
@@ -784,11 +783,17 @@ public partial class MainWindow : Window
             agora += ParsePontos(x.Troca.Numero, "pontosAdicionados") - ParsePontos(x.Troca.Numero, "pontosRemovidos");
         }
         BarraNivel.Text = T("barraNivel", r["nivel"]);
-        BarraPontos.Text = T("barraPontos", agora, maximo) + (maximo > agora ? "  (" + T("barraLivres", maximo - agora) + ")" : "");
+        // Pontos a mais que o nível permite: aviso suave na própria barra (o PoB também deixa, só mostra o número)
+        BarraPontos.Text = T("barraPontos", agora, maximo) + (maximo > agora ? "  (" + T("barraLivres", maximo - agora) + ")"
+            : agora > maximo && maximo > 0 ? "  · " + T("barraSobrando", agora - maximo) : "");
+        BarraPontos.Foreground = agora > maximo && maximo > 0 ? (Brush)FindResource("Aviso") : (Brush)FindResource("Texto");
+        BarraPontos.ToolTip = agora > maximo && maximo > 0 ? T("barraSobrandoDica", agora - maximo) : null;
         var delta = agora - usados;
         BarraPontosDelta.Text = delta == 0 ? "" : (delta > 0 ? "+" : "") + delta;
         BarraPontosDelta.Foreground = (Brush)FindResource(delta > 0 ? "Verde" : "Vermelho");
-        BarraAsc.Text = T("barraAsc", r["pontosAscendencia"]);
+        var asc = (int?)r["pontosAscendencia"] ?? 0;
+        BarraAsc.Text = T("barraAsc", asc) + (asc > 8 ? "  · " + T("barraSobrando", asc - 8) : "");
+        BarraAsc.Foreground = asc > 8 ? (Brush)FindResource("Aviso") : (Brush)FindResource("Texto");
         var total = _passos.Count(x => x.Troca is not null);
         BarraPasso.Text = p.Troca is { } t
             ? T("barraPasso", t.Numero, total, ParsePontos(t.Numero, "pontosRemovidos"), ParsePontos(t.Numero, "pontosAdicionados"))

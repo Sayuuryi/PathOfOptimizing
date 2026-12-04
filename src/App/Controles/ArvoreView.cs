@@ -62,9 +62,9 @@ public sealed partial class ArvoreView : FrameworkElement
     private sealed record Pedaco(int Camada, Rect Limites, DrawingGroup Desenho);
     // Um desenho completo do PoB (árvore atual, um passo do guia...), pronto para mostrar
     // Limites = o que foi desenhado de fato (as ascendências ficam fora do quadrado da árvore do PoB)
-    // Id identifica a cena nos ladrilhos; BaseId e Mudancas dizem o que mudou desde a cena usada de base (null = tudo)
+    // Id identifica a cena nos ladrilhos
     private sealed record Cena(List<Pedaco> Pedacos, double Lado, Rect Limites, BitmapSource? Fundo, Rect FundoTile,
-        Dictionary<(int, int, int), Grupo> Grupos, int Id, int BaseId, List<Rect>? Mudancas);
+        Dictionary<(int, int, int), Grupo> Grupos, int Id);
     private static int _proximaCena;
     // Linhas do motor de um pedaço; pedaço com as mesmas linhas da cena anterior é reaproveitado sem remontar
     private sealed record Grupo(List<string> Linhas, Pedaco? Pedaco);
@@ -225,8 +225,8 @@ public sealed partial class ArvoreView : FrameworkElement
         var velha = _cena;
         _cena = cena;
         InvalidarLadrilhos(velha, cena);
-        // A imagem da árvore inteira é pesada: com a árvore pequena na tela vem já, senão quando as mudanças param
-        if (_visaoGeral is null || UsandoVisaoGeral()) GerarVisaoGeral(cena, ++_geracao);
+        // A imagem da árvore inteira só serve de reserva por baixo dos ladrilhos: refeita quando as mudanças param
+        if (_visaoGeral is null) GerarVisaoGeral(cena, ++_geracao);
         else
         {
             _timerVisaoGeral.Stop();
@@ -259,7 +259,6 @@ public sealed partial class ArvoreView : FrameworkElement
         var deslocar = Congelar(new TranslateTransform(-lado / 2, -lado / 2));
         var pedacos = new List<Pedaco>(grupos.Count);
         var novos = new Dictionary<(int, int, int), Grupo>(grupos.Count);
-        var mudancas = anterior is null ? null : new List<Rect>();
         var limites = Rect.Empty;
         foreach (var (chave, linhas) in grupos.OrderBy(g => g.Key))
         {
@@ -285,29 +284,13 @@ public sealed partial class ArvoreView : FrameworkElement
                 g.Freeze();
                 pedaco = g.Bounds.IsEmpty ? null : new Pedaco(chave.Item1, g.Bounds, g);
             }
-            if (mudancas is not null && (anterior is null || !anterior.Grupos.TryGetValue(chave, out var v0) || !ReferenceEquals(v0.Pedaco, pedaco)))
-            {
-                // Só a área das chamadas que entraram ou saíram (um clique muda poucas), não o pedaço inteiro
-                if (anterior is not null && anterior.Grupos.TryGetValue(chave, out var v1))
-                {
-                    var velhas = v1.Linhas.ToHashSet();
-                    var atuais = linhas.ToHashSet();
-                    foreach (var l in linhas.Where(l => !velhas.Contains(l)).Concat(v1.Linhas.Where(l => !atuais.Contains(l))))
-                        if (AreaDaLinha(l, lado) is { } r) mudancas.Add(r);
-                }
-                else if (pedaco is not null) mudancas.Add(pedaco.Limites);
-            }
             novos[chave] = new Grupo(linhas, pedaco);
             if (pedaco is null) continue;
             pedacos.Add(pedaco);
             limites.Union(pedaco.Limites);
         }
         if (limites.IsEmpty) limites = new Rect(-lado / 2, -lado / 2, lado, lado);
-        // Pedaço que existia e sumiu também conta como mudança
-        if (mudancas is not null && anterior is not null)
-            foreach (var (chave, g) in anterior.Grupos)
-                if (!novos.ContainsKey(chave) && g.Pedaco is not null) mudancas.Add(g.Pedaco.Limites);
-        return new Cena(pedacos, lado, limites, fundo, tile, novos, Interlocked.Increment(ref _proximaCena), anterior?.Id ?? 0, mudancas);
+        return new Cena(pedacos, lado, limites, fundo, tile, novos, Interlocked.Increment(ref _proximaCena));
     }
 
     // Área que uma chamada ocupa, em coordenadas da cena (com folga para borda e brilho)
@@ -458,7 +441,7 @@ public sealed partial class ArvoreView : FrameworkElement
             var b = _limitesVisaoGeral;
             dc.DrawImage(_visaoGeral, new Rect(b.X * _escala + _deslocamento.X, b.Y * _escala + _deslocamento.Y, b.Width * _escala, b.Height * _escala));
         }
-        if (!UsandoVisaoGeral()) DesenharLadrilhos(dc, cena, tela);
+        DesenharLadrilhos(dc, cena, tela);
         Aneis(dc, _travados, AnelTravado);
         Aneis(dc, _marcasSai, AnelSai);
         Aneis(dc, _marcasEntra, AnelEntra);

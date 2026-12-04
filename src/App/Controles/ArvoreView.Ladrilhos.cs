@@ -11,8 +11,9 @@ namespace Otimizador.App.Controles;
 public sealed partial class ArvoreView
 {
     private const int LadoLadrilho = 512;
-    // Pixels por unidade da árvore em cada nível; o nível usado é o primeiro com detalhe suficiente para a tela
-    private static readonly double[] Niveis = [1 / 16.0, 1 / 8.0, 1 / 4.0, 1 / 2.0, 1, 2];
+    // Pixels por unidade da árvore em cada nível, de raiz de 2 em raiz de 2 (1/64 a 2): o nível usado nunca é ampliado
+    // na tela e é reduzido no máximo 1,41 vez, por isso fica nítido de perto e de longe
+    private static readonly double[] Niveis = Enumerable.Range(-12, 15).Select(k => Math.Pow(2, k / 2.0)).ToArray();
     private const int MaxLadrilhos = 180;
 
     private sealed class Ladrilho
@@ -47,28 +48,46 @@ public sealed partial class ArvoreView
         }
     }
 
-    private bool UsandoVisaoGeral()
-    {
-        var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        return _visaoGeral is not null && _escala * dpi <= EscalaVisaoGeral(_limitesVisaoGeral) * 1.15;
-    }
-
     private static Rect AreaDoLadrilho((int Nivel, int X, int Y) k)
     {
         var lado = LadoLadrilho / Niveis[k.Nivel];
         return new Rect(k.X * lado, k.Y * lado, lado, lado);
     }
 
-    // Cena nova feita a partir da que estava na tela: ladrilhos longe do que mudou passam para ela sem redesenho
+    // Troca de cena (clique, passo do guia, desfazer): só os ladrilhos que tocam o que mudou são redesenhados;
+    // os outros passam para a cena nova como estão. Tudo de novo só quando é outra árvore (outra build)
     private void InvalidarLadrilhos(Cena? velha, Cena nova)
     {
-        if (velha is null || nova.BaseId != velha.Id || nova.Mudancas is not { } mudancas) return;
+        if (velha is null || Diferencas(velha, nova) is not { } mudancas) return;
         foreach (var (k, l) in _ladrilhos)
         {
             if (l.CenaId != velha.Id) continue;
             var area = AreaDoLadrilho(k);
             if (!mudancas.Any(m => m.IntersectsWith(area))) l.CenaId = nova.Id;
         }
+    }
+
+    // Áreas das chamadas que entraram ou saíram entre duas cenas; null = desenho diferente demais para comparar
+    private static List<Rect>? Diferencas(Cena velha, Cena nova)
+    {
+        if (velha.Lado != nova.Lado || !ReferenceEquals(velha.Fundo, nova.Fundo) && velha.Fundo is not null && nova.Fundo is not null && velha.FundoTile != nova.FundoTile) return null;
+        var r = new List<Rect>();
+        foreach (var (k, g) in nova.Grupos)
+        {
+            if (!velha.Grupos.TryGetValue(k, out var v))
+            {
+                if (g.Pedaco is not null) r.Add(g.Pedaco.Limites);
+                continue;
+            }
+            if (ReferenceEquals(v.Pedaco, g.Pedaco) || v.Linhas.SequenceEqual(g.Linhas)) continue;
+            var velhas = v.Linhas.ToHashSet();
+            var atuais = g.Linhas.ToHashSet();
+            foreach (var l in g.Linhas.Where(l => !velhas.Contains(l)).Concat(v.Linhas.Where(l => !atuais.Contains(l))))
+                if (AreaDaLinha(l, nova.Lado) is { } a) r.Add(a);
+        }
+        foreach (var (k, v) in velha.Grupos)
+            if (!nova.Grupos.ContainsKey(k) && v.Pedaco is not null) r.Add(v.Pedaco.Limites);
+        return r;
     }
 
     // Borda do ladrilho arredondada para o pixel da tela: ladrilhos vizinhos encostam sem fresta
@@ -83,7 +102,7 @@ public sealed partial class ArvoreView
     {
         var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         var alvo = _escala * dpi;
-        var nivel = Array.FindIndex(Niveis, v => v >= alvo * 0.95);
+        var nivel = Array.FindIndex(Niveis, v => v >= alvo * 0.999);
         if (nivel < 0) nivel = Niveis.Length - 1;
         var lado = LadoLadrilho / Niveis[nivel];
         var mundo = Rect.Intersect(new Rect(ParaMundo(tela.TopLeft), ParaMundo(tela.BottomRight)), cena.Limites);
