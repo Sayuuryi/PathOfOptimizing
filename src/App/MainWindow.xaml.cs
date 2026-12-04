@@ -48,6 +48,7 @@ public partial class MainWindow : Window
         ComboIdioma.SelectedIndex = Idioma == "en" ? 1 : 0;
         ChkProcurarAtualizacoes.IsChecked = _prefs.ProcurarAtualizacoes;
         TextoVersao.Text = T("versaoAtual", Atualizador.TextoAtual);
+        TextoVersaoTopo.Text = "v" + Atualizador.TextoAtual;
         Atualizador.LimparSobras();
         ListaTrocas.ItemsSource = _trocas;
         ListaPassos.ItemsSource = _passos;
@@ -125,7 +126,7 @@ public partial class MainWindow : Window
         try
         {
             var pronto = await _motor.IniciarAsync();
-            Status(T("stPobPronto", pronto["versao"]?["pob"]));
+            Status(T("stPobPronto", Atualizador.TextoAtual, pronto["versao"]?["pob"]));
             await AplicarFundoDoPobAsync();
             if (_prefs.ProcurarAtualizacoes) _ = ProcurarAtualizacaoAsync(manual: false);
         }

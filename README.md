@@ -43,7 +43,9 @@ Your items, jewels, gems and PoB configuration are never changed. Cluster jewel 
 
 ## Download
 
-Get `PathOfOptimizing.exe` from the [latest release](https://github.com/Sayuuryi/PathOfOptimizing/releases/latest) and run it. It's a single file, no install needed.
+[Download PathOfOptimizing.exe](https://github.com/Sayuuryi/PathOfOptimizing/releases/latest/download/PathOfOptimizing.exe) (always the latest version) and run it. It's a single file, no install needed.
+
+You only download it once. The app checks GitHub for a new version every time it opens, and the **Check for updates** button turns into **Install** when there is one. It downloads the new file, checks it and reopens by itself.
 
 You need:
 

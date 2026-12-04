@@ -140,7 +140,8 @@ public static class Textos
         ["msgNenhuma"] = ("Nenhuma troca melhora a build com essas regras.", "No swap improves the build with these rules."),
 
         ["stAbrindoPob"] = ("Abrindo o Path of Building instalado... (leva alguns segundos)", "Opening the installed Path of Building... (takes a few seconds)"),
-        ["stPobPronto"] = ("Path of Building {0} pronto. Escolha uma build.", "Path of Building {0} ready. Choose a build."),
+        ["stPobPronto"] = ("Path of Optimizing {0} · usando o Path of Building {1} instalado. Para começar, dê dois cliques numa build da lista à esquerda (ou cole um código em \"Código / link\").",
+            "Path of Optimizing {0} · using your installed Path of Building {1}. To start, double-click a build in the list on the left (or paste a code under \"Code / link\")."),
         ["stErro"] = ("Erro: {0}", "Error: {0}"),
         ["erroIniciar"] = ("Não foi possível iniciar", "Could not start"),
         ["erroPob"] = ("O Path of Building Community precisa estar instalado.", "Path of Building Community must be installed."),
