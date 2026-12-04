@@ -15,6 +15,17 @@ public sealed class PainelColunas : Panel
         "Colunas", typeof(int), typeof(PainelColunas),
         new FrameworkPropertyMetadata(1, FrameworkPropertyMetadataOptions.AffectsParentMeasure));
 
+    // Esticar: as colunas dividem a largura toda em vez de deixar sobra à direita
+    public static readonly DependencyProperty EsticarProperty = DependencyProperty.Register(
+        nameof(Esticar), typeof(bool), typeof(PainelColunas),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsMeasure));
+
+    public bool Esticar
+    {
+        get => (bool)GetValue(EsticarProperty);
+        set => SetValue(EsticarProperty, value);
+    }
+
     public double LarguraColuna
     {
         get => (double)GetValue(LarguraColunaProperty);
@@ -33,13 +44,14 @@ public sealed class PainelColunas : Panel
     protected override Size MeasureOverride(Size disponivel)
     {
         var n = QuantasColunas(disponivel.Width);
+        var coluna = Esticar && !double.IsInfinity(disponivel.Width) ? Math.Max(LarguraColuna, (disponivel.Width - (n - 1) * Espaco) / n) : LarguraColuna;
         var alturas = new double[n];
         _posicoes = new Rect[InternalChildren.Count];
         for (var i = 0; i < InternalChildren.Count; i++)
         {
             var filho = InternalChildren[i];
             var span = Math.Clamp(GetColunas(filho), 1, n);
-            var largura = span * LarguraColuna + (span - 1) * Espaco;
+            var largura = span * coluna + (span - 1) * Espaco;
             filho.Measure(new Size(largura, double.PositiveInfinity));
             // Coluna inicial onde a caixa fica mais alta na tela (menor topo entre as colunas que ela cobre)
             var melhor = 0;
@@ -54,10 +66,10 @@ public sealed class PainelColunas : Panel
                     melhor = c;
                 }
             }
-            _posicoes[i] = new Rect(melhor * (LarguraColuna + Espaco), topo, largura, filho.DesiredSize.Height);
+            _posicoes[i] = new Rect(melhor * (coluna + Espaco), topo, largura, filho.DesiredSize.Height);
             for (var k = melhor; k < melhor + span; k++) alturas[k] = topo + filho.DesiredSize.Height + Espaco;
         }
-        var w = n * LarguraColuna + (n - 1) * Espaco;
+        var w = n * coluna + (n - 1) * Espaco;
         return new Size(double.IsInfinity(disponivel.Width) ? w : Math.Min(w, disponivel.Width), alturas.DefaultIfEmpty(0).Max());
     }
 

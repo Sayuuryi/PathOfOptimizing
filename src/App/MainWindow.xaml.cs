@@ -263,7 +263,7 @@ public partial class MainWindow : Window
         _otimizando = otimizando;
         AbasFonte.IsEnabled = !ocupado;
         GradeConfig.IsEnabled = !ocupado;
-        ListaItens.IsEnabled = ListaGemas.IsEnabled = PainelItens.IsEnabled = !ocupado;
+        PainelItens.IsEnabled = PainelGemas.IsEnabled = !ocupado;
         var livre = !ocupado && _xmlOriginal is not null;
         BotaoOtimizar.SetResourceReference(ContentControl.ContentProperty, otimizando && !_modoReinicio ? "t.parar" : "t.otimizar");
         BotaoOtimizar.IsEnabled = (otimizando && !_modoReinicio) || livre;

@@ -8,7 +8,7 @@ local function dicaDoPob(montar)
 	local dica = { lines = { } }
 	function dica:AddLine(_, texto)
 		for l in tostring(texto or ""):gmatch("([^\n]*)\n?") do
-			if l ~= "" then
+			if l ~= "" and not l:find("Tip: Press Ctrl", 1, true) then
 				t_insert(linhas, l)
 			end
 		end
@@ -64,7 +64,18 @@ function M.itens(build)
 			return
 		end
 		usados[id] = true
-		r.itens[tostring(id)] = { nome = nomeDoItem(item), cor = corDaRaridade(item), raridade = item.rarity }
+		-- Raro e único têm nome próprio; mágico e normal usam o nome inteiro (com prefixo e sufixo)
+		local titulo = item.title ~= "" and item.title or nil
+		if not titulo and item.name and item.name ~= item.baseName then
+			titulo = item.name
+		end
+		r.itens[tostring(id)] = {
+			nome = nomeDoItem(item),
+			titulo = titulo or item.baseName or item.name,
+			base = titulo and titulo ~= item.baseName and item.baseName or nil,
+			cor = corDaRaridade(item),
+			raridade = item.rarity,
+		}
 	end
 	local spec = build.spec
 	for _, slot in ipairs(tab.orderedSlots) do
