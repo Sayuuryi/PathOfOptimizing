@@ -44,6 +44,8 @@ function comandos.carregar_xml(args)
 	end
 	build.buildFlag = true
 	avancarQuadros()
+	-- Ctrl+Z começa na árvore aberta, como no PoB
+	build.spec:ResetUndo()
 	return otimizador.resumo(build)
 end
 
@@ -68,6 +70,7 @@ function comandos.importar_personagem(args)
 	build.buildFlag = true
 	avancarQuadros()
 	avancarQuadros()
+	build.spec:ResetUndo()
 	return otimizador.resumo(build)
 end
 
@@ -423,11 +426,57 @@ function comandos.opcoes_maestria(args)
 	return { maestria = true, nome = node.name, opcoes = opcoes }
 end
 
+local function contarNodos(spec)
+	local n = 0
+	for _ in pairs(spec.nodes) do
+		n = n + 1
+	end
+	return n
+end
+
+-- O topo da pilha de desfazer do PoB tem que ser a árvore atual (a otimização muda a árvore sem passar por ela)
+local function baseDoDesfazer(spec)
+	local topo = spec.undo and spec.undo[1]
+	local igual = topo ~= nil
+	if topo then
+		for _, id in ipairs(topo.hashList) do
+			if not spec.allocNodes[id] then
+				igual = false
+				break
+			end
+		end
+		if igual then
+			local n = 0
+			for _ in pairs(spec.allocNodes) do
+				n = n + 1
+			end
+			igual = n == #topo.hashList
+		end
+	end
+	if not igual then
+		spec:AddUndoState()
+	end
+end
+
+-- Como no PoB: a árvore muda e é desenhada na hora; o cálculo fica marcado para o comando "recalcular"
+local function arvoreMudou(build, nodosAntes, r)
+	build.buildFlag = true
+	esquecerOriginal()
+	r.alocados = otimizador.idsAlocados(build.spec)
+	-- Soquete de cluster cria ou apaga nodos: aí a tela precisa da lista de nodos de novo
+	r.nodosMudaram = contarNodos(build.spec) ~= nodosAntes or nil
+	r.desenho = desenho.desenhar(build, nil)
+	return r
+end
+
+-- Mesmo caminho do clique na árvore do PoB (PassiveTreeView:OnKeyUp)
 function comandos.editar_nodo(args)
 	local build = buildAtual()
 	local spec = build.spec
 	local node = nodoEditavel(build, args.nodo)
 	local nome = node.dn or node.name
+	local nodosAntes = contarNodos(spec)
+	baseDoDesfazer(spec)
 	if node.alloc then
 		spec:DeallocNode(node)
 	else
@@ -444,17 +493,34 @@ function comandos.editar_nodo(args)
 		spec:AllocNode(node)
 	end
 	spec:AddUndoState()
-	build.buildFlag = true
-	-- A árvore editada vira a nova base de comparação
-	esquecerOriginal()
+	return arvoreMudou(build, nodosAntes, { nodoNome = nome, alocado = node.alloc and true or false })
+end
+
+-- Ctrl+Z e Ctrl+Y da árvore do PoB (spec:Undo e spec:Redo)
+function comandos.desfazer_arvore(args)
+	local build = buildAtual()
+	local spec = build.spec
+	baseDoDesfazer(spec)
+	local refazer = args.refazer and true or false
+	local pilha = refazer and spec.redo or spec.undo
+	if not (refazer and pilha[1] or not refazer and pilha[2]) then
+		return { mudou = false }
+	end
+	local nodosAntes = contarNodos(spec)
+	if refazer then
+		spec:Redo()
+	else
+		spec:Undo()
+	end
+	return arvoreMudou(build, nodosAntes, { mudou = true, restantes = refazer and #spec.redo or #spec.undo - 1 })
+end
+
+-- Cálculo depois de mudar a árvore: stats, pontos e painel
+function comandos.recalcular()
+	local build = buildAtual()
 	avancarQuadros()
 	avancarQuadros()
-	local r = otimizador.resumo(build)
-	r.nodoNome = nome
-	r.alocado = node.alloc and true or false
-	-- Soquete de cluster cria ou apaga nodos: aí a tela precisa da lista de nodos de novo
-	r.nodosMudaram = node.type == "Socket" or node.expansionJewel ~= nil or nil
-	return r
+	return otimizador.resumo(build)
 end
 
 -- Abas Items e Skills do PoB: ver e mudar o que entra no cálculo

@@ -2,10 +2,14 @@
 ---@diagnostic disable: lowercase-global
 
 local t_insert = table.insert
+local t_concat = table.concat
+local m_floor = math.floor
 
 local M = { }
 
 local gravacao
+-- Índice de cada imagem fixo entre desenhos: linha que não mudou sai igual e o app reaproveita o pedaço
+local imagens, indices = { }, { }
 local cor = { 1, 1, 1, 1 }
 local camada, subCamada = 0, 0
 
@@ -30,21 +34,46 @@ local function indiceImagem(h)
 	if not h or not h.caminho then
 		return 0
 	end
-	local i = gravacao.indices[h.caminho]
+	local i = indices[h.caminho]
 	if not i then
-		t_insert(gravacao.imagens, h.caminho)
-		i = #gravacao.imagens
-		gravacao.indices[h.caminho] = i
+		t_insert(imagens, h.caminho)
+		i = #imagens
+		indices[h.caminho] = i
 	end
 	return i
 end
 
-local function registrar(cmd)
-	cmd.c = { cor[1], cor[2], cor[3], cor[4] }
-	cmd.k = camada
-	cmd.s = subCamada
-	cmd.n = #gravacao.cmds + 1
-	t_insert(gravacao.cmds, cmd)
+-- Lado da região em que o app separa o desenho (o mesmo LadoRegiao do ArvoreView)
+local LADO_REGIAO = 2048
+local s_format = string.format
+
+-- Uma linha "rx ry tipo imagem r g b a números..." por chamada, guardada na lista da camada e subcamada
+-- (o SimpleGraphic desenha por camada e, dentro dela, na ordem das chamadas); rx ry = região do centro
+local function registrar(linha)
+	local chave = camada * 1000 + subCamada
+	local lista = gravacao[chave]
+	if not lista then
+		lista = { }
+		gravacao[chave] = lista
+	end
+	lista[#lista + 1] = linha
+end
+
+-- Um string.format por chamada: posição com 7 dígitos, textura com 6 e cor com 4
+local FMT_I = "%d %d i %d %.4g %.4g %.4g %.4g %.7g %.7g %.7g %.7g %.6g %.6g %.6g %.6g"
+local FMT_Q = "%d %d q %d %.4g %.4g %.4g %.4g %.7g %.7g %.7g %.7g %.7g %.7g %.7g %.7g %.6g %.6g %.6g %.6g %.6g %.6g %.6g %.6g"
+local FMT_S = "%d %d s 0 %.4g %.4g %.4g %.4g %.7g %.7g %.7g %s %s %s"
+
+local function regiao(v)
+	return m_floor(v / LADO_REGIAO)
+end
+
+-- Texto já escapado para JSON: a lista de linhas vai pronta, sem o dkjson percorrer tudo de novo
+local ESCAPES = { ['"'] = '\\"', ['\\'] = '\\\\' }
+local function textoJson(texto)
+	return (tostring(texto):gsub('[%c"\\]', function(ch)
+		return ESCAPES[ch] or " "
+	end))
 end
 
 function SetDrawLayer(l, s)
@@ -64,7 +93,9 @@ end
 
 function DrawImage(h, x, y, w, hh, u1, v1, u2, v2)
 	if not gravacao then return end
-	registrar({ t = "i", i = indiceImagem(h), p = { x, y, w, hh }, uv = { u1 or 0, v1 or 0, u2 or 1, v2 or 1 } })
+	x, y, w, hh = x or 0, y or 0, w or 0, hh or 0
+	registrar(s_format(FMT_I, regiao(x + w / 2), regiao(y + hh / 2), indiceImagem(h), cor[1], cor[2], cor[3], cor[4],
+		x, y, w, hh, u1 or 0, v1 or 0, u2 or 1, v2 or 1))
 end
 
 function DrawImageQuad(h, x1, y1, x2, y2, x3, y3, x4, y4, s1, t1, s2, t2, s3, t3, s4, t4)
@@ -72,12 +103,16 @@ function DrawImageQuad(h, x1, y1, x2, y2, x3, y3, x4, y4, s1, t1, s2, t2, s3, t3
 	if type(s1) ~= "number" then
 		s1, t1, s2, t2, s3, t3, s4, t4 = 0, 0, 1, 0, 1, 1, 0, 1
 	end
-	registrar({ t = "q", i = indiceImagem(h), p = { x1, y1, x2, y2, x3, y3, x4, y4 }, uv = { s1, t1, s2, t2, s3, t3, s4, t4 } })
+	registrar(s_format(FMT_Q, regiao((x1 + x2 + x3 + x4) / 4), regiao((y1 + y2 + y3 + y4) / 4), indiceImagem(h), cor[1], cor[2], cor[3], cor[4],
+		x1, y1, x2, y2, x3, y3, x4, y4, s1, t1, s2, t2, s3, t3, s4, t4))
 end
 
 function DrawString(x, y, align, altura, fonte, texto)
 	if not gravacao then return end
-	registrar({ t = "s", p = { x, y }, a = align, h = altura, f = fonte, x = tostring(texto) })
+	-- Texto por último na linha, sem quebras (pode ter espaços)
+	x, y = x or 0, y or 0
+	registrar(s_format(FMT_S, regiao(x), regiao(y), cor[1], cor[2], cor[3], cor[4], x, y, altura or 16,
+		tostring(align or "LEFT"), tostring(fonte or "VAR"), textoJson(texto)))
 end
 
 -- Desenha a árvore inteira em escala 1 (1 unidade da árvore = 1 unidade de tela), sem mouse em cima
@@ -91,7 +126,7 @@ function M.desenhar(build, comparar)
 	viewer.zoomLevel, viewer.zoom, viewer.zoomX, viewer.zoomY = 0, 1, 0, 0
 	viewer.compareSpec = comparar
 	GetCursorPos = function() return -1e7, -1e7 end
-	gravacao = { cmds = { }, imagens = { }, indices = { } }
+	gravacao = { }
 	cor, camada, subCamada = { 1, 1, 1, 1 }, 0, 0
 	local ok, erro = pcall(viewer.Draw, viewer, build, { x = 0, y = 0, width = lado, height = lado }, { })
 	local resultado = gravacao
@@ -102,23 +137,22 @@ function M.desenhar(build, comparar)
 	if not ok then
 		error(erro, 0)
 	end
-	-- O SimpleGraphic desenha por camada e subcamada, mantendo a ordem dentro de cada uma
-	table.sort(resultado.cmds, function(a, b)
-		if a.k ~= b.k then return a.k < b.k end
-		if a.s ~= b.s then return a.s < b.s end
-		return a.n < b.n
-	end)
-	-- L = número da camada (k, s) em ordem; o app separa por região sem trocar a ordem entre camadas
-	local camadaAtual, l = nil, 0
-	for _, c in ipairs(resultado.cmds) do
-		local chave = c.k * 1000 + c.s
-		if chave ~= camadaAtual then
-			camadaAtual, l = chave, l + 1
-		end
-		c.L = l
-		c.n, c.k, c.s = nil, nil, nil
+	-- L = número da camada (k, s) em ordem, no começo da linha; o app separa por região sem trocar a ordem entre camadas
+	local chaves = { }
+	for chave in pairs(resultado) do
+		chaves[#chaves + 1] = chave
 	end
-	return { lado = lado, imagens = resultado.imagens, cmds = resultado.cmds }
+	table.sort(chaves)
+	local linhas = { }
+	for l, chave in ipairs(chaves) do
+		local prefixo = l .. " "
+		for _, linha in ipairs(resultado[chave]) do
+			linhas[#linhas + 1] = prefixo .. linha
+		end
+	end
+	return { lado = lado, imagens = imagens, linhas = setmetatable({ }, { __tojson = function()
+		return '"' .. t_concat(linhas, "\\n") .. '"'
+	end }) }
 end
 
 return M

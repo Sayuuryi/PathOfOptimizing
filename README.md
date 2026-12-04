@@ -36,7 +36,7 @@ It takes a few minutes and uses the same rules as the normal search. If no new t
 - **Optimized respec.** Rebuilds the whole tree from the class start around your gear and jewels and keeps it only if it beats your current one. You can watch it live: green rings on what joins, red on what leaves.
 - **Tree guide.** Walk through the swaps one at a time. The tree is drawn by PoB itself, with red rings on what leaves and green rings on what joins. The arrow keys work too.
 - **Exact numbers.** Every swap and every node shows the real change, like `Effective Hit Pool +4,219 (+8.6%)`. Hovering a node gives the same "Allocating this node will give you" comparison PoB shows, made by PoB's own function.
-- **Edit the tree yourself.** Left-click a node to remove or add the point, like in PoB (masteries ask for the effect). Ctrl+Z undoes. Works on the optimized tree too.
+- **Edit the tree yourself.** Left-click a node to remove or add the point, like in PoB (masteries ask for the effect). Ctrl+Z and Ctrl+Y undo and redo, like PoB. Works on the optimized tree too.
 - **Protected nodes.** Right-click any node to lock it. Locks are saved per build.
 - **PoB sidebar stats.** The same stat list PoB shows, for each step, with the change from your original build next to every line.
 - **Calcs.** The sections of PoB's Calcs tab for the current tree.

@@ -62,7 +62,22 @@ public sealed partial class ArvoreView : FrameworkElement
     private sealed record Pedaco(int Camada, Rect Limites, DrawingGroup Desenho);
     // Um desenho completo do PoB (árvore atual, um passo do guia...), pronto para mostrar
     // Limites = o que foi desenhado de fato (as ascendências ficam fora do quadrado da árvore do PoB)
-    private sealed record Cena(List<Pedaco> Pedacos, DrawingGroup Tudo, double Lado, Rect Limites, BitmapSource? Fundo, Rect FundoTile);
+    private sealed record Cena(List<Pedaco> Pedacos, double Lado, Rect Limites, BitmapSource? Fundo, Rect FundoTile,
+        Dictionary<(int, int, int), Grupo> Grupos);
+    // Linhas do motor de um pedaço; pedaço com as mesmas linhas da cena anterior é reaproveitado sem remontar
+    private sealed record Grupo(List<string> Linhas, Pedaco? Pedaco);
+
+    // Uma chamada de desenho do PoB, lida da linha "camada tipo imagem r g b a números..." do motor
+    private sealed class Cmd
+    {
+        public char T;
+        public int I;
+        public double R, G, B, A;
+        public double[] P = [];
+        public double[] Uv = [];
+        public double H;
+        public string Alinhar = "", Fonte = "", Texto = "";
+    }
     private const double LadoRegiao = 2048;
     private static readonly object TravaDesenho = new();
 
@@ -72,6 +87,8 @@ public sealed partial class ArvoreView : FrameworkElement
     // Árvore inteira numa imagem de tamanho fixo, gerada em segundo plano, para quando ela está pequena na tela
     private const int LadoVisaoGeral = 4096;
     private BitmapSource? _visaoGeral;
+    // Limites da cena da imagem de visão geral: a anterior continua na tela até a nova ficar pronta
+    private Rect _limitesVisaoGeral;
     private int _geracao;
 
     // Nodos do passo do guia: anel vermelho (sai) e verde (entra)
@@ -187,7 +204,8 @@ public sealed partial class ArvoreView : FrameworkElement
     // Monta a cena fora da thread da tela (desenhos congelados podem ir de uma thread para outra)
     public async Task GuardarCenaAsync(string chave, JsonNode d, bool mostrar)
     {
-        var cena = await Task.Run(() => { lock (TravaDesenho) return Montar(d); });
+        var anterior = _cena;
+        var cena = await Task.Run(() => { lock (TravaDesenho) return Montar(d, anterior); });
         _cenas[chave] = cena;
         if (mostrar) MostrarCena(chave);
     }
@@ -196,40 +214,50 @@ public sealed partial class ArvoreView : FrameworkElement
     {
         if (!_cenas.TryGetValue(chave, out var cena) || ReferenceEquals(cena, _cena)) return;
         _cena = cena;
-        _visaoGeral = null;
         GerarVisaoGeral(cena, ++_geracao);
         DesenharCamadaArvore();
     }
 
     // Chamadas do PassiveTreeView:Draw do PoB, em coordenadas da árvore (a origem do PoB fica em lado/2)
-    private static Cena Montar(JsonNode d)
+    // Só os pedaços cujas linhas mudaram desde a cena anterior são montados de novo (clique num nodo muda poucos)
+    private static Cena Montar(JsonNode d, Cena? anterior)
     {
         var lado = (double)d["lado"]!;
         var imagens = (d["imagens"] as JsonArray ?? []).Select(x => (string?)x ?? "").ToArray();
+        var texto = (string?)d["linhas"] ?? "";
         BitmapSource? fundo = null;
         var tile = Rect.Empty;
-        // Separa por (camada, região); dentro de cada pedaço a ordem do PoB se mantém
-        var grupos = new SortedDictionary<(int, int, int), List<JsonObject>>();
-        foreach (var c in (d["cmds"] as JsonArray ?? []).OfType<JsonObject>())
+        // Separa por (camada, região), que vêm no começo da linha; dentro de cada pedaço a ordem do PoB se mantém
+        // Os números só são lidos nos pedaços que precisam ser montados
+        var grupos = new Dictionary<(int, int, int), List<string>>();
+        var primeiras = 0;
+        foreach (var linha in texto.Split('\n'))
         {
-            if (fundo is null && EhFundo(c, imagens, lado, out fundo, out tile)) continue;
-            var (cx, cy) = Centro(c);
-            var chave = ((int?)c["L"] ?? 0, (int)Math.Floor(cx / LadoRegiao), (int)Math.Floor(cy / LadoRegiao));
-            if (!grupos.TryGetValue(chave, out var lista)) grupos[chave] = lista = new();
-            lista.Add(c);
+            if (!Chave(linha, out var chave, out var inicio)) continue;
+            // O fundo é uma das primeiras chamadas do PoB
+            if (fundo is null && primeiras++ < 4 && Ler(linha[inicio..]) is { } f && EhFundo(f, imagens, lado, out fundo, out tile)) continue;
+            if (!grupos.TryGetValue(chave, out var g)) grupos[chave] = g = new();
+            g.Add(linha);
         }
         var deslocar = Congelar(new TranslateTransform(-lado / 2, -lado / 2));
         var pedacos = new List<Pedaco>(grupos.Count);
-        var tudo = new DrawingGroup();
-        using (var dcTudo = tudo.Open())
+        var novos = new Dictionary<(int, int, int), Grupo>(grupos.Count);
+        var limites = Rect.Empty;
+        foreach (var (chave, linhas) in grupos.OrderBy(g => g.Key))
         {
-            foreach (var (chave, lista) in grupos)
+            Pedaco? pedaco;
+            if (anterior is not null && anterior.Grupos.TryGetValue(chave, out var velho) && velho.Linhas.SequenceEqual(linhas))
+            {
+                pedaco = velho.Pedaco;
+            }
+            else
             {
                 var g = new DrawingGroup();
                 using (var dc = g.Open())
                 {
                     dc.PushTransform(deslocar);
-                    foreach (var c in lista) Repetir(dc, c, imagens);
+                    foreach (var linha in linhas)
+                        if (Chave(linha, out _, out var inicio) && Ler(linha[inicio..]) is { } c) Repetir(dc, c, imagens);
                     dc.Pop();
                 }
                 // Sem suavização nas bordas dos triângulos, como no SimpleGraphic (evita a costura entre os dois)
@@ -237,33 +265,80 @@ public sealed partial class ArvoreView : FrameworkElement
                 // Linhas finas reduzidas sem filtro viram pontilhado; o PoB filtra a textura como mipmap
                 RenderOptions.SetBitmapScalingMode(g, BitmapScalingMode.HighQuality);
                 g.Freeze();
-                if (g.Bounds.IsEmpty) continue;
-                pedacos.Add(new Pedaco(chave.Item1, g.Bounds, g));
-                dcTudo.DrawDrawing(g);
+                pedaco = g.Bounds.IsEmpty ? null : new Pedaco(chave.Item1, g.Bounds, g);
             }
+            novos[chave] = new Grupo(linhas, pedaco);
+            if (pedaco is null) continue;
+            pedacos.Add(pedaco);
+            limites.Union(pedaco.Limites);
         }
-        tudo.Freeze();
-        var limites = tudo.Bounds;
         if (limites.IsEmpty) limites = new Rect(-lado / 2, -lado / 2, lado, lado);
-        return new Cena(pedacos, tudo, lado, limites, fundo, tile);
+        return new Cena(pedacos, lado, limites, fundo, tile, novos);
     }
 
-    private static (double, double) Centro(JsonObject c)
+    // "camada rx ry resto": só os três inteiros do começo; inicio = onde o resto começa
+    private static bool Chave(string linha, out (int, int, int) chave, out int inicio)
     {
-        var p = Numeros(c["p"]);
-        return (string?)c["t"] switch
-        {
-            "i" when p.Length == 4 => (p[0] + p[2] / 2, p[1] + p[3] / 2),
-            "q" when p.Length == 8 => ((p[0] + p[2] + p[4] + p[6]) / 4, (p[1] + p[3] + p[5] + p[7]) / 4),
-            _ when p.Length >= 2 => (p[0], p[1]),
-            _ => (0, 0),
-        };
+        chave = default;
+        inicio = 0;
+        var span = linha.AsSpan();
+        var a = span.IndexOf(' ');
+        if (a < 0) return false;
+        var b = span[(a + 1)..].IndexOf(' ') + a + 1;
+        if (b <= a) return false;
+        var c = span[(b + 1)..].IndexOf(' ') + b + 1;
+        if (c <= b) return false;
+        if (!int.TryParse(span[..a], out var camada) || !int.TryParse(span[(a + 1)..b], out var rx) || !int.TryParse(span[(b + 1)..c], out var ry)) return false;
+        chave = (camada, rx, ry);
+        inicio = c + 1;
+        return true;
     }
+
+    // "tipo imagem r g b a números..." (o texto, se houver, vai no fim)
+    private static Cmd? Ler(string linha)
+    {
+        var partes = linha.Split(' ');
+        if (partes.Length < 6 || partes[0].Length != 1) return null;
+        var c = new Cmd { T = partes[0][0] };
+        _ = int.TryParse(partes[1], out c.I);
+        c.R = Num(partes[2]);
+        c.G = Num(partes[3]);
+        c.B = Num(partes[4]);
+        c.A = Num(partes[5]);
+        switch (c.T)
+        {
+            case 'i' when partes.Length >= 14:
+                c.P = [Num(partes[6]), Num(partes[7]), Num(partes[8]), Num(partes[9])];
+                c.Uv = [Num(partes[10]), Num(partes[11]), Num(partes[12]), Num(partes[13])];
+                break;
+            case 'q' when partes.Length >= 22:
+                c.P = new double[8];
+                c.Uv = new double[8];
+                for (var k = 0; k < 8; k++)
+                {
+                    c.P[k] = Num(partes[6 + k]);
+                    c.Uv[k] = Num(partes[14 + k]);
+                }
+                break;
+            case 's' when partes.Length >= 11:
+                c.P = [Num(partes[6]), Num(partes[7])];
+                c.H = Num(partes[8]);
+                c.Alinhar = partes[9];
+                c.Fonte = partes[10];
+                c.Texto = string.Join(' ', partes, 11, partes.Length - 11);
+                break;
+            default:
+                return null;
+        }
+        return c;
+    }
+
+    private static double Num(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;
 
     // Desenho congelado pode ir para outra thread: a imagem da árvore inteira sai sem travar a janela
     private void GerarVisaoGeral(Cena cena, int geracao)
     {
-        var (tudo, b) = (cena.Tudo, cena.Limites);
+        var (pedacos, b) = (cena.Pedacos, cena.Limites);
         var t = new Thread(() =>
         {
             try
@@ -276,7 +351,8 @@ public sealed partial class ArvoreView : FrameworkElement
                 using (var dc = dv.RenderOpen())
                 {
                     dc.PushTransform(new MatrixTransform(e, 0, 0, e, -b.X * e, -b.Y * e));
-                    dc.DrawDrawing(tudo);
+                    // Pedaços congelados: podem ser desenhados nesta thread, na ordem das camadas
+                    foreach (var p in pedacos) dc.DrawDrawing(p.Desenho);
                 }
                 var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
                 rtb.Render(dv);
@@ -285,6 +361,7 @@ public sealed partial class ArvoreView : FrameworkElement
                 {
                     if (geracao != _geracao || !ReferenceEquals(cena, _cena)) return;
                     _visaoGeral = rtb;
+                    _limitesVisaoGeral = b;
                     DesenharCamadaArvore();
                 });
             }
@@ -319,9 +396,9 @@ public sealed partial class ArvoreView : FrameworkElement
         }
         // O DPI já inclui a escala da interface: a imagem de visão geral só serve enquanto não aparece ampliada além dela
         var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        if (_visaoGeral is not null && _escala * dpi <= EscalaVisaoGeral(cena.Limites) * 1.15)
+        if (_visaoGeral is not null && _escala * dpi <= EscalaVisaoGeral(_limitesVisaoGeral) * 1.15)
         {
-            var b = cena.Limites;
+            var b = _limitesVisaoGeral;
             dc.DrawImage(_visaoGeral, new Rect(b.X * _escala + _deslocamento.X, b.Y * _escala + _deslocamento.Y, b.Width * _escala, b.Height * _escala));
         }
         else
@@ -394,6 +471,8 @@ public sealed partial class ArvoreView : FrameworkElement
     }
 
     public bool EstaAlocado(int id) => _porId.TryGetValue(id, out var n) && n.Alocado;
+
+    public string TipoDoNodo(int id) => _porId.TryGetValue(id, out var n) ? n.Tipo : "";
 
     public HashSet<int> IdsAlocados() => _nodos.Where(n => n.Alocado).Select(n => n.Id).ToHashSet();
 
@@ -488,14 +567,12 @@ public sealed partial class ArvoreView : FrameworkElement
     }
 
     // O PoB cobre a janela inteira com o fundo repetido; aqui ele vira um ladrilho em coordenadas da árvore
-    private static bool EhFundo(JsonObject c, string[] imagens, double lado, out BitmapSource? fundo, out Rect tile)
+    private static bool EhFundo(Cmd c, string[] imagens, double lado, out BitmapSource? fundo, out Rect tile)
     {
         fundo = null;
         tile = Rect.Empty;
-        var uv = Numeros(c["uv"]);
-        var p = Numeros(c["p"]);
-        var idx = (int?)c["i"] ?? 0;
-        if ((string?)c["t"] != "i" || p.Length != 4 || uv.Length != 4 || idx < 1 || idx > imagens.Length) return false;
+        var (uv, p, idx) = (c.Uv, c.P, c.I);
+        if (c.T != 'i' || p.Length != 4 || uv.Length != 4 || idx < 1 || idx > imagens.Length) return false;
         if (!uv.Any(v => v < -0.001 || v > 1.001)) return false;
         double du = uv[2] - uv[0], dv = uv[3] - uv[1];
         if (du <= 0 || dv <= 0 || ArtePob.Arquivo(imagens[idx - 1]) is not { } img) return false;
@@ -505,30 +582,24 @@ public sealed partial class ArvoreView : FrameworkElement
         return true;
     }
 
-    private static double[] Numeros(JsonNode? n) => n is JsonArray a ? a.Select(x => (double?)x ?? 0).ToArray() : [];
-
-    private static void Repetir(DrawingContext dc, JsonObject c, string[] imagens)
+    private static void Repetir(DrawingContext dc, Cmd c, string[] imagens)
     {
-        var cor = Numeros(c["c"]);
-        if (cor.Length < 4) return;
-        var col = Color.FromRgb(Byte(cor[0]), Byte(cor[1]), Byte(cor[2]));
-        var alfa = Math.Clamp(cor[3], 0, 1);
+        var col = Color.FromRgb(Byte(c.R), Byte(c.G), Byte(c.B));
+        var alfa = Math.Clamp(c.A, 0, 1);
         if (alfa <= 0) return;
-        var p = Numeros(c["p"]);
-        var uv = Numeros(c["uv"]);
-        var idx = (int?)c["i"] ?? 0;
+        var (p, uv, idx) = (c.P, c.Uv, c.I);
         var caminho = idx >= 1 && idx <= imagens.Length ? imagens[idx - 1] : null;
         if (alfa < 1) dc.PushOpacity(alfa);
-        switch ((string?)c["t"])
+        switch (c.T)
         {
-            case "i" when p.Length == 4:
+            case 'i' when p.Length == 4:
                 if (caminho is null) dc.DrawRectangle(Pincel(col), null, new Rect(p[0], p[1], Math.Max(0, p[2]), Math.Max(0, p[3])));
                 else Imagem(dc, caminho, col, p, uv);
                 break;
-            case "q" when p.Length == 8 && uv.Length == 8 && caminho is not null:
+            case 'q' when p.Length == 8 && uv.Length == 8 && caminho is not null:
                 Quad(dc, caminho, col, p, uv);
                 break;
-            case "s" when p.Length == 2:
+            case 's' when p.Length == 2:
                 Texto(dc, c, col, p);
                 break;
         }
@@ -651,16 +722,16 @@ public sealed partial class ArvoreView : FrameworkElement
     }
 
     // DrawString do PoB (ex.: frase da ascendência); a fonte Fontin do jogo não vem com o Windows
-    private static void Texto(DrawingContext dc, JsonObject c, Color col, double[] p)
+    private static void Texto(DrawingContext dc, Cmd c, Color col, double[] p)
     {
-        var texto = CodigoDeCor().Replace((string?)c["x"] ?? "", "");
-        var altura = (double?)c["h"] ?? 16;
+        var texto = CodigoDeCor().Replace(c.Texto, "");
+        var altura = c.H;
         if (texto.Length == 0 || altura <= 0) return;
-        var fonte = (string?)c["f"] ?? "";
+        var fonte = c.Fonte;
         var ft = new FormattedText(texto, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
             new Typeface(new FontFamily("Georgia"), fonte.Contains("ITALIC") ? FontStyles.Italic : FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
             altura, Pincel(col), 1.0);
-        var x = (string?)c["a"] switch
+        var x = c.Alinhar switch
         {
             "CENTER" or "CENTER_X" => p[0] - ft.Width / 2,
             "RIGHT" or "RIGHT_X" => p[0] - ft.Width,
