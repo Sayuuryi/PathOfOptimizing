@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:c="clr-namespace:Otimizador.App.Controles"
         Title="Path of Optimizing" Height="920" Width="1500" MinWidth="1180" MinHeight="720"
-        WindowStartupLocation="CenterScreen" Background="Black" Foreground="White"
+        WindowStartupLocation="CenterScreen" Icon="icone.ico" Background="Black" Foreground="White"
         FontFamily="{StaticResource FontePob}" FontSize="14"
         TextOptions.TextFormattingMode="Display" UseLayoutRounding="True">
     <Window.Resources>

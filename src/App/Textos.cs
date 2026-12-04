@@ -230,6 +230,7 @@ public static class Textos
         ["stRenomeada"] = ("Build renomeada para '{0}'.", "Build renamed to '{0}'."),
         ["stExcluida"] = ("'{0}' foi para a Lixeira.", "'{0}' was sent to the Recycle Bin."),
         ["ok"] = ("OK", "OK"),
+        ["updateDisponivel"] = ("Um novo update está disponível ({0}). Clique para instalar.", "A new update is available ({0}). Click to install."),
         ["sobrescrever"] = ("Escrever por cima", "Overwrite"),
         ["erroInesperado"] = ("Erro inesperado", "Unexpected error"),
         ["baixandoCurto"] = ("Baixando...", "Downloading..."),

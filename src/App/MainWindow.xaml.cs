@@ -1458,7 +1458,9 @@ public partial class MainWindow : Window
             _versaoNova = v;
             TextoAtualizacao.Text = T("atualizacaoTitulo", v.Tag);
             // O botão fica no topo depois que o aviso some, para não perder a atualização
-            TextoBotaoAtualizacao.Text = T("instalarVersao", v.Tag);
+            // Aviso discreto que fica: ponto laranja no botão e a dica "um novo update está disponível"
+            TextoBotaoAtualizacao.Text = "● " + T("instalarVersao", v.Tag);
+            BotaoAtualizacao.ToolTip = T("updateDisponivel", v.Tag);
             BotaoAtualizacao.Style = (Style)FindResource("BotaoPrincipal");
             BotaoInstalar.Content = T("instalarVersao", v.Tag);
             BotaoInstalar.Visibility = Visibility.Visible;
