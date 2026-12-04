@@ -452,6 +452,8 @@ function comandos.editar_nodo(args)
 	local r = otimizador.resumo(build)
 	r.nodoNome = nome
 	r.alocado = node.alloc and true or false
+	-- Soquete de cluster cria ou apaga nodos: aí a tela precisa da lista de nodos de novo
+	r.nodosMudaram = node.type == "Socket" or node.expansionJewel ~= nil or nil
 	return r
 end
 

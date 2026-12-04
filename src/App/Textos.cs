@@ -88,7 +88,7 @@ public static class Textos
             "Rebuilds the tree from the class start, without sticking to the current route, based on the equipped items and jewels. Only the ascendancy, sockets with jewels, protected nodes and keystones (unless swapping them is on) stay. Then it compares with the optimized current tree, rebuilds parts of the route looking for better paths and only keeps the result if it follows the same rules and is better. Takes a few minutes."),
         ["stReiniciando"] = ("Montando a árvore do zero com os itens e as joias da build...", "Building the tree from scratch with the build's items and jewels..."),
         ["msgReiniciando"] = ("Montando a árvore do zero e testando rotas novas... isso leva alguns minutos.", "Building the tree from scratch and testing new routes... this takes a few minutes."),
-        ["msgAoVivo"] = ("Ao vivo: verde entra ({0}), vermelho sai ({1}). Leva alguns minutos.", "Live: green comes in ({0}), red goes out ({1}). Takes a few minutes."),
+        ["msgAoVivo"] = ("Ao vivo: verde entra ({0}), vermelho sai ({1}), pontilhado é o que está sendo medido agora.", "Live: green comes in ({0}), red goes out ({1}), dotted is what's being measured right now."),
         ["stProgressoReinicio"] = ("{0} ({1:0}/{2:0})", "{0} ({1:0}/{2:0})"),
         ["arvoreRefeita"] = ("Árvore refeita", "Rebuilt tree"),
         ["reinicioDoZero"] = ("A árvore montada do zero ficou melhor que a atual e foi a base do resultado.", "The tree built from scratch beat the current one and was the base of the result."),

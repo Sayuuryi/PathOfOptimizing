@@ -75,7 +75,9 @@ public sealed partial class ArvoreView : FrameworkElement
     private int _geracao;
 
     // Nodos do passo do guia: anel vermelho (sai) e verde (entra)
-    private List<Nodo> _marcasSai = new(), _marcasEntra = new();
+    private List<Nodo> _marcasSai = new(), _marcasEntra = new(), _marcasTestando = new();
+    private readonly Dictionary<int, Nodo> _porId = new();
+    private static readonly Pen AnelTestando = Congelar(new Pen(new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)), 2) { DashStyle = DashStyles.Dot });
     private static readonly Pen AnelSai = Congelar(new Pen(new SolidColorBrush(Color.FromRgb(0xDD, 0x00, 0x22)), 3));
     private static readonly Pen AnelEntra = Congelar(new Pen(new SolidColorBrush(Color.FromRgb(0x33, 0xFF, 0x77)), 3));
     private static readonly Pen AnelSombra = Congelar(new Pen(new SolidColorBrush(Color.FromArgb(0xC0, 0, 0, 0)), 6));
@@ -151,6 +153,8 @@ public sealed partial class ArvoreView : FrameworkElement
                 NaoCalcula = n["nc"] is JsonArray nc ? nc.Select(s => (string?)s ?? "").ToArray() : [],
             });
         }
+        _porId.Clear();
+        foreach (var n in _nodos) _porId[n.Id] = n;
         _sobMouse = null;
         _comparacaoId = -1;
         _travados = _nodos.Where(n => _travadosIds.Contains(n.Id)).ToList();
@@ -331,6 +335,7 @@ public sealed partial class ArvoreView : FrameworkElement
         Aneis(dc, _travados, AnelTravado);
         Aneis(dc, _marcasSai, AnelSai);
         Aneis(dc, _marcasEntra, AnelEntra);
+        Aneis(dc, _marcasTestando, AnelTestando);
     }
 
     private void Aneis(DrawingContext dc, List<Nodo> nodos, Pen caneta)
@@ -371,13 +376,37 @@ public sealed partial class ArvoreView : FrameworkElement
         }
     }
 
+    private List<Nodo> Nodos(IEnumerable<int> ids) => ids.Select(i => _porId.GetValueOrDefault(i)).OfType<Nodo>().ToList();
+
     public void DefinirMarcas(IEnumerable<int> sai, IEnumerable<int> entra)
     {
-        var porId = _nodos.ToDictionary(n => n.Id);
-        _marcasSai = sai.Where(porId.ContainsKey).Select(i => porId[i]).ToList();
-        _marcasEntra = entra.Where(porId.ContainsKey).Select(i => porId[i]).ToList();
+        _marcasSai = Nodos(sai);
+        _marcasEntra = Nodos(entra);
         PedirRedesenho();
     }
+
+    // Nodos que a busca está medindo agora (anel pontilhado branco)
+    public void DefinirTestando(IEnumerable<int> ids)
+    {
+        if (_marcasTestando.Count == 0 && !ids.Any()) return;
+        _marcasTestando = Nodos(ids);
+        PedirRedesenho();
+    }
+
+    public bool EstaAlocado(int id) => _porId.TryGetValue(id, out var n) && n.Alocado;
+
+    public HashSet<int> IdsAlocados() => _nodos.Where(n => n.Alocado).Select(n => n.Id).ToHashSet();
+
+    // Depois de tirar ou colocar pontos à mão: só o estado dos nodos muda, sem refazer a lista
+    public void AtualizarAlocados(IEnumerable<int> ids)
+    {
+        var alocados = ids.ToHashSet();
+        foreach (var n in _nodos) n.Alocado = alocados.Contains(n.Id);
+        RefazerDica();
+    }
+
+    // Esquece os desenhos guardados mas continua mostrando o atual até o novo chegar (a tela nunca fica preta)
+    public void EsquecerCenas() => _cenas.Clear();
 
     // Leva a câmera até os nodos (ou à parte alocada, sem ids), num voo curto que se afasta e se aproxima
     public void IrPara(IReadOnlyCollection<int> ids, bool animar = true)

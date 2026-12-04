@@ -491,15 +491,30 @@ local function cancelado()
 	return __host_cancelado and __host_cancelado()
 end
 
--- Na reinicialização, manda para a tela o que já mudou em relação à árvore original (no máximo a cada 400 ms)
-local aoVivo, ultimoParcial = nil, 0
+-- Durante a busca, manda para a tela o que já mudou em relação à árvore original e o que está sendo medido agora
+-- (no máximo a cada 250 ms)
+local aoVivo, ultimoParcial, testandoAgora = nil, 0, nil
+
+local function ligarAoVivo(spec)
+	aoVivo = { }
+	for id in pairs(spec.allocNodes) do
+		aoVivo[id] = true
+	end
+	ultimoParcial, testandoAgora = 0, nil
+end
+
+-- Conjunto de nodos sendo medido (chaves são os nodos)
+local function marcarTestando(conjunto)
+	testandoAgora = conjunto
+end
+
 local function mostrarParcial(spec, forcar)
 	local antes = aoVivo
 	if not antes then
 		return
 	end
 	local agora = GetTime()
-	if not forcar and agora - ultimoParcial < 400 then
+	if not forcar and agora - ultimoParcial < 250 then
 		return
 	end
 	ultimoParcial = agora
@@ -514,7 +529,13 @@ local function mostrarParcial(spec, forcar)
 			t_insert(entra, id)
 		end
 	end
-	evento({ tipo = "parcial", sai = sai, entra = entra })
+	local testando = { }
+	for n in pairs(testandoAgora or { }) do
+		if type(n) == "table" and n.id then
+			t_insert(testando, n.id)
+		end
+	end
+	evento({ tipo = "parcial", sai = sai, entra = entra, testando = testando })
 end
 
 local function chaveConjunto(prefixo, conjunto)
@@ -578,6 +599,7 @@ local function melhorTroca(build, opcoes, travados, pontuar, verificar, pontosLi
 		end
 		g.perda, g.d = memoria[chave][1], memoria[chave][2]
 		g.outra = g.d[1] or 0
+		marcarTestando(g.nodos)
 		progresso("Medindo o que cada nodo alocado vale")
 	end
 	for _, a in ipairs(adicoes) do
@@ -589,6 +611,7 @@ local function melhorTroca(build, opcoes, travados, pontuar, verificar, pontosLi
 		end
 		a.ganho, a.d = memoria[chave][1], memoria[chave][2]
 		a.outra = a.d[1] or 0
+		marcarTestando(a.conjunto)
 		progresso("Medindo o que cada nodo livre daria")
 	end
 
@@ -931,6 +954,7 @@ end
 
 local function otimizarComNivelFixo(build, args, avancarQuadros)
 	local ctx = prepararContexto(build, args)
+	ligarAoVivo(build.spec)
 	local pontosLivres = 0
 	if args.usarPontosLivres then
 		local extra = build.calcsTab.mainOutput.ExtraPoints or 0
@@ -1079,6 +1103,7 @@ local function crescerArvore(build, ctx, orcamento, selecoes, pontuarR, avancarQ
 		end
 		local medidas, total = 0, #cands
 		local function avaliar(c)
+			marcarTestando(c.conjunto)
 			c.est = pontuarR(calcFunc({ addNodes = c.conjunto }, usarFull)) - base
 			c.fresco = true
 			memoria[c.chave] = { c.est, ctx.geracao, passo }
@@ -1374,10 +1399,7 @@ local function reiniciarComNivelFixo(build, args, avancarQuadros)
 	local opcoes = ctx.opcoes
 	local spec = build.spec
 	local estadoOriginal = spec:CreateUndoState()
-	aoVivo = { }
-	for id in pairs(spec.allocNodes) do
-		aoVivo[id] = true
-	end
+	ligarAoVivo(spec)
 	local usados = spec:CountAllocNodes()
 	local orcamento = usados
 	if args.usarPontosLivres then
