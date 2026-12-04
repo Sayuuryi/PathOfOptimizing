@@ -87,6 +87,36 @@ public static class Pergunta
         return janela.ShowDialog() == true;
     }
 
+    // Várias saídas; a primeira é o botão principal e a última vale para Esc e fechar
+    public static int Escolher(Window dono, string titulo, string texto, params string[] opcoes)
+    {
+        var (janela, corpo, botoes) = Montar(dono, titulo, erro: false);
+        var escolha = opcoes.Length - 1;
+        // Mais de duas saídas com texto longo não cabem lado a lado: uma embaixo da outra, largura inteira
+        var empilhar = opcoes.Length > 2;
+        if (empilhar)
+        {
+            botoes.Orientation = Orientation.Vertical;
+            botoes.HorizontalAlignment = HorizontalAlignment.Stretch;
+        }
+        for (var i = 0; i < opcoes.Length; i++)
+        {
+            var indice = i;
+            var b = Botao(opcoes[i], principal: i == 0);
+            if (i == opcoes.Length - 1) b.IsCancel = true;
+            if (empilhar) b.Margin = new Thickness(0, i == 0 ? 0 : 6, 0, 0);
+            b.Click += (_, _) =>
+            {
+                escolha = indice;
+                janela.DialogResult = true;
+            };
+            botoes.Children.Add(b);
+        }
+        corpo.Children.Add(new TextBlock { Text = texto, TextWrapping = TextWrapping.Wrap });
+        corpo.Children.Add(botoes);
+        return janela.ShowDialog() == true ? escolha : opcoes.Length - 1;
+    }
+
     public static void Mensagem(Window? dono, string titulo, string texto, bool erro = false)
     {
         var (janela, corpo, botoes) = Montar(dono, titulo, erro);

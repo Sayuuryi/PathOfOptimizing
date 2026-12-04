@@ -45,12 +45,12 @@ public static class Atualizador
         return new Versao(Normalizar(numero), tag, url, sha, (long?)asset["size"] ?? 0);
     }
 
-    // Baixa ao lado do .exe atual; o Windows deixa renomear o .exe em uso, então o novo assume o nome e abre
-    public static async Task AplicarAsync(Versao v, IProgress<double>? progresso, CancellationToken ct = default)
+    private static string Exe => Environment.ProcessPath ?? throw new InvalidOperationException("Caminho do programa desconhecido.");
+
+    // Baixa ao lado do .exe atual e confere o SHA-256; nada é trocado ainda
+    public static async Task BaixarAsync(Versao v, IProgress<double>? progresso, CancellationToken ct = default)
     {
-        var exe = Environment.ProcessPath ?? throw new InvalidOperationException("Caminho do programa desconhecido.");
-        var novo = exe + ".new";
-        var velho = exe + ".old";
+        var novo = Exe + ".new";
         using (var resp = await Http.GetAsync(v.UrlExe, HttpCompletionOption.ResponseHeadersRead, ct))
         {
             resp.EnsureSuccessStatusCode();
@@ -77,6 +77,26 @@ public static class Atualizador
                 throw new InvalidDataException("O arquivo baixado não confere com o SHA-256 da release.");
             }
         }
+    }
+
+    // Desistiu de instalar agora: o arquivo baixado sai
+    public static void DescartarDownload()
+    {
+        try
+        {
+            if (File.Exists(Exe + ".new")) File.Delete(Exe + ".new");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    // O Windows deixa renomear o .exe em uso: o novo assume o nome e abre; quem chama fecha o app depois
+    public static void TrocarEAbrir()
+    {
+        var exe = Exe;
+        var novo = exe + ".new";
+        var velho = exe + ".old";
         if (File.Exists(velho)) File.Delete(velho);
         File.Move(exe, velho);
         try

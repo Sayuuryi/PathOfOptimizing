@@ -351,6 +351,7 @@ public partial class MainWindow : Window
                 _nomeBuild = limpo;
                 TextoNomeBuild.Text = limpo;
             }
+            if (string.Equals(_caminhoBuild, b.Caminho, StringComparison.OrdinalIgnoreCase)) _caminhoBuild = destino;
             AtualizarListaBuilds();
             ListaBuilds.SelectedItem = (ListaBuilds.ItemsSource as List<BuildLocal>)?.FirstOrDefault(x => x.Caminho == destino);
             Status(T("stRenomeada", limpo));
@@ -393,6 +394,7 @@ public partial class MainWindow : Window
         {
             Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(b.Caminho, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
                 Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            if (string.Equals(_caminhoBuild, b.Caminho, StringComparison.OrdinalIgnoreCase)) _caminhoBuild = null;
             AtualizarListaBuilds();
             Status(T("stExcluida", b.Nome));
         }
@@ -424,7 +426,7 @@ public partial class MainWindow : Window
             MostrarErro(ex, T("erroLer"));
             return;
         }
-        await CarregarXmlAsync(xml, b.Nome, alertar: true);
+        await CarregarXmlAsync(xml, b.Nome, alertar: true, caminho: b.Caminho);
     }
 
     private async void CarregarCodigo_Click(object sender, RoutedEventArgs e)
@@ -446,7 +448,10 @@ public partial class MainWindow : Window
         await CarregarXmlAsync(xml, "Build importada", alertar: true);
     }
 
-    private async Task CarregarXmlAsync(string xml, string nome, bool alertar)
+    // Arquivo da build aberta na pasta do PoB; null para código, link ou personagem importado
+    private string? _caminhoBuild;
+
+    private async Task CarregarXmlAsync(string xml, string nome, bool alertar, string? caminho = null)
     {
         Ocupado(true);
         Status(T("stCalculando", nome));
@@ -454,6 +459,10 @@ public partial class MainWindow : Window
         try
         {
             var resumo = await _motor.EnviarAsync("carregar_xml", new JsonObject { ["xml"] = xml, ["nome"] = nome });
+            // Voltar à árvore original (mesmo XML) mantém a configuração mudada aqui como não salva
+            var mesmaBuild = xml == _xmlOriginal;
+            if (!mesmaBuild) _configNaoSalva = false;
+            _caminhoBuild = caminho ?? (mesmaBuild ? _caminhoBuild : null);
             _xmlOriginal = xml;
             _nomeBuild = nome;
             await DepoisDeCarregarAsync(resumo!);
@@ -476,6 +485,7 @@ public partial class MainWindow : Window
         _protegidos = _prefs.Protegidos.TryGetValue(_nomeBuild, out var salvos) ? salvos.ToHashSet() : [];
         AtualizarProtegidos();
         _arvoreAlterada = false;
+        _arvoreNaoSalva = false;
         _trocas.Clear();
         _eventosTroca.Clear();
         _resultadoFinal = null;
@@ -782,6 +792,7 @@ public partial class MainWindow : Window
             };
             if (xmlBase is not null) args["xmlBase"] = xmlBase;
             var resumo = await _motor.EnviarAsync("importar_personagem", args);
+            _caminhoBuild = null;
             var xml = await _motor.EnviarAsync("exportar_xml");
             _xmlOriginal = (string?)xml!["xml"];
             _nomeBuild = p.Nome;
@@ -857,6 +868,7 @@ public partial class MainWindow : Window
             var r = await _motor.EnviarAsync(reiniciar ? "reinicializar" : "otimizar", args);
             if ((r!["travadosAuto"] as JsonArray)?.Count is > 0 and var nAuto) Registrar(T("travadosAuto", nAuto));
             _arvoreAlterada = ((r!["trocas"] as JsonArray)?.Count ?? 0) > 0;
+            _arvoreNaoSalva = _arvoreAlterada;
             // Reinicialização desfeita no fim (pior ou fora das regras): a árvore refeita mostrada ao vivo sai da lista
             if (!_arvoreAlterada && _trocas.Count > 0)
             {
@@ -1497,6 +1509,7 @@ public partial class MainWindow : Window
                 ["mudancas"] = new JsonArray(new JsonObject { ["var"] = var, ["valor"] = valor }),
             });
             _xmlOriginal = (string?)(await _motor.EnviarAsync("exportar_xml"))?["xml"] ?? _xmlOriginal;
+            _configNaoSalva = true;
             if (tinhaGuia)
             {
                 await DepoisDeCarregarAsync(resumo!);
@@ -1613,7 +1626,12 @@ public partial class MainWindow : Window
 
     private async Task AtualizarAsync(Atualizador.Versao v)
     {
-        if (_otimizando || _instalando) return;
+        if (_instalando) return;
+        if (_otimizando)
+        {
+            Status(T("esperaOtimizar"));
+            return;
+        }
         _instalando = true;
         FecharAviso();
         BotaoAtualizacao.IsEnabled = BotaoInstalar.IsEnabled = false;
@@ -1628,7 +1646,34 @@ public partial class MainWindow : Window
                 Progresso.Value = f;
                 Status(T("baixando", f * 100));
             });
-            await Atualizador.AplicarAsync(v, progresso);
+            await Atualizador.BaixarAsync(v, progresso);
+            Ocupado(false);
+            // Nunca fecha sozinho: pergunta, e com alterações oferece salvar numa build nova
+            var titulo = T("atualizacaoBaixada", v.Tag);
+            var pendente = _xmlOriginal is not null && (_arvoreNaoSalva || _configNaoSalva);
+            var podeSobrescrever = _caminhoBuild is not null && File.Exists(_caminhoBuild);
+            string[] opcoes = !pendente ? [T("fecharAgora"), T("depois")]
+                : podeSobrescrever ? [T("salvarNovaEFechar"), T("sobrescreverEFechar"), T("fecharSemSalvar"), T("depois")]
+                : [T("salvarNovaEFechar"), T("fecharSemSalvar"), T("depois")];
+            var escolha = Controles.Pergunta.Escolher(this, titulo, T(pendente ? "perguntaSalvar" : "perguntaFechar", _nomeBuild), opcoes);
+            var salvou = true;
+            if (pendente && escolha == 0) salvou = await SalvarComPerguntaAsync(jaEscolheuNova: true);
+            else if (pendente && podeSobrescrever && escolha == 1)
+            {
+                salvou = Controles.Pergunta.Confirmar(this, T("salvar"), T("confirmarSobrescrever", _nomeBuild), T("sobrescrever"), T("cancelar"));
+                if (salvou) await GravarAsync(_caminhoBuild!);
+            }
+            // "Agora não", ou desistiu de salvar no meio: nada fecha
+            if (escolha == opcoes.Length - 1 || !salvou)
+            {
+                Atualizador.DescartarDownload();
+                _instalando = false;
+                BotaoAtualizacao.IsEnabled = BotaoInstalar.IsEnabled = true;
+                TextoBotaoAtualizacao.Text = T("instalarVersao", v.Tag);
+                Status(T("atualizacaoAdiada"));
+                return;
+            }
+            Atualizador.TrocarEAbrir();
             Close();
         }
         catch (Exception e) when (e is System.Net.Http.HttpRequestException or IOException or UnauthorizedAccessException
@@ -1677,24 +1722,59 @@ public partial class MainWindow : Window
         }
     }
 
+    // Alterações que só existem no app: árvore otimizada ou configuração mudada aqui
+    private bool _arvoreNaoSalva;
+    private bool _configNaoSalva;
+
+    // Nome livre sugerido para a build nova: a original nunca é a sugestão
+    private string SugestaoNome()
+    {
+        var pasta = BuildsDoPob.PastaPadrao;
+        var raiz = NomeDeArquivo(_nomeBuild) + (_arvoreAlterada ? " (otimizada)" : " (alterada)");
+        var nome = raiz;
+        for (var i = 2; File.Exists(Path.Combine(pasta, nome + ".xml")); i++) nome = $"{raiz} {i}";
+        return nome;
+    }
+
+    private async Task GravarAsync(string caminho)
+    {
+        var xml = await XmlAtualAsync() ?? throw new InvalidOperationException("O motor não devolveu a build.");
+        Directory.CreateDirectory(Path.GetDirectoryName(caminho)!);
+        await File.WriteAllTextAsync(caminho, xml, new UTF8Encoding(false));
+        _arvoreNaoSalva = _configNaoSalva = false;
+        AtualizarListaBuilds();
+        Status(T("stSalvo", Path.GetFileName(caminho)));
+    }
+
+    // Padrão: build nova com o nome que o usuário escolher. Escrever por cima da original só se ele pedir e confirmar.
+    // Devolve false quando ele desiste
+    private async Task<bool> SalvarComPerguntaAsync(bool jaEscolheuNova = false)
+    {
+        if (!jaEscolheuNova && _caminhoBuild is not null && File.Exists(_caminhoBuild))
+        {
+            var modo = Controles.Pergunta.Escolher(this, T("salvar"), T("comoSalvar", _nomeBuild), T("salvarNova"), T("sobrescreverOriginal"), T("cancelar"));
+            if (modo == 2) return false;
+            if (modo == 1)
+            {
+                if (!Controles.Pergunta.Confirmar(this, T("salvar"), T("confirmarSobrescrever", _nomeBuild), T("sobrescrever"), T("cancelar"))) return false;
+                await GravarAsync(_caminhoBuild);
+                return true;
+            }
+        }
+        var nome = Controles.Pergunta.Texto(this, T("salvarNova"), T("salvarComo"), SugestaoNome());
+        if (nome is null || NomeDeArquivo(nome) is not { Length: > 0 } limpo) return false;
+        var caminho = Path.Combine(BuildsDoPob.PastaPadrao, limpo + ".xml");
+        // Nome de uma build que já existe: escrever por cima só com confirmação
+        if (File.Exists(caminho) && !Controles.Pergunta.Confirmar(this, T("salvar"), T("confirmarSobrescrever", limpo), T("sobrescrever"), T("cancelar"))) return false;
+        await GravarAsync(caminho);
+        return true;
+    }
+
     private async void Salvar_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            var xml = await XmlAtualAsync();
-            if (xml is null) return;
-            var pasta = BuildsDoPob.PastaPadrao;
-            Directory.CreateDirectory(pasta);
-            var sugestao = NomeDeArquivo(_nomeBuild) + (_arvoreAlterada ? " (otimizada)" : "");
-            for (var i = 2; File.Exists(Path.Combine(pasta, sugestao + ".xml")) && _arvoreAlterada; i++) sugestao = $"{NomeDeArquivo(_nomeBuild)} (otimizada {i})";
-            var nome = Controles.Pergunta.Texto(this, T("salvar"), T("salvarComo"), sugestao);
-            if (nome is null || NomeDeArquivo(nome) is not { Length: > 0 } limpo) return;
-            var caminho = Path.Combine(pasta, limpo + ".xml");
-            // Escrever por cima só com confirmação (inclusive a build original)
-            if (File.Exists(caminho) && !Controles.Pergunta.Confirmar(this, T("salvar"), T("confirmarSobrescrever", limpo), T("sobrescrever"), T("cancelar"))) return;
-            await File.WriteAllTextAsync(caminho, xml, new UTF8Encoding(false));
-            AtualizarListaBuilds();
-            Status(T("stSalvo", Path.GetFileName(caminho)));
+            await SalvarComPerguntaAsync();
         }
         catch (Exception ex)
         {
