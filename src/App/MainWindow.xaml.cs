@@ -1675,30 +1675,22 @@ public partial class MainWindow : Window
             });
             await Atualizador.BaixarAsync(v, progresso);
             Ocupado(false);
-            // Nunca fecha sozinho: pergunta, e com alterações oferece salvar numa build nova
-            var titulo = T("atualizacaoBaixada", v.Tag);
-            var pendente = _xmlOriginal is not null && (_arvoreNaoSalva || _configNaoSalva);
-            var podeSobrescrever = _caminhoBuild is not null && File.Exists(_caminhoBuild);
-            string[] opcoes = !pendente ? [T("fecharAgora"), T("depois")]
-                : podeSobrescrever ? [T("salvarNovaEFechar"), T("sobrescreverEFechar"), T("fecharSemSalvar"), T("depois")]
-                : [T("salvarNovaEFechar"), T("fecharSemSalvar"), T("depois")];
-            var escolha = Controles.Pergunta.Escolher(this, titulo, T(pendente ? "perguntaSalvar" : "perguntaFechar", _nomeBuild), opcoes);
-            var salvou = true;
-            if (pendente && escolha == 0) salvou = await SalvarComPerguntaAsync(jaEscolheuNova: true);
-            else if (pendente && podeSobrescrever && escolha == 1)
+            // Sem nada a perder, reinicia direto; com alterações não salvas, um aviso curto antes
+            if (_xmlOriginal is not null && (_arvoreNaoSalva || _configNaoSalva))
             {
-                salvou = Controles.Pergunta.Confirmar(this, T("salvar"), T("confirmarSobrescrever", _nomeBuild), T("sobrescrever"), T("cancelar"));
-                if (salvou) await GravarAsync(_caminhoBuild!);
-            }
-            // "Agora não", ou desistiu de salvar no meio: nada fecha
-            if (escolha == opcoes.Length - 1 || !salvou)
-            {
-                Atualizador.DescartarDownload();
-                _instalando = false;
-                BotaoAtualizacao.IsEnabled = BotaoInstalar.IsEnabled = true;
-                TextoBotaoAtualizacao.Text = T("instalarVersao", v.Tag);
-                Status(T("atualizacaoAdiada"));
-                return;
+                var escolha = Controles.Pergunta.Escolher(this, T("reiniciarTitulo", v.Tag), T("reiniciarTexto", _nomeBuild),
+                    T("salvar"), T("naoSalvar"), T("cancelar"));
+                // Salvar segue a regra de sempre: build nova, ou por cima da original só se pedir
+                var segue = escolha == 1 || (escolha == 0 && await SalvarComPerguntaAsync());
+                if (!segue)
+                {
+                    Atualizador.DescartarDownload();
+                    _instalando = false;
+                    BotaoAtualizacao.IsEnabled = BotaoInstalar.IsEnabled = true;
+                    TextoBotaoAtualizacao.Text = T("instalarVersao", v.Tag);
+                    Status(T("atualizacaoAdiada"));
+                    return;
+                }
             }
             Atualizador.TrocarEAbrir();
             Close();

@@ -12,7 +12,7 @@
     <AssemblyName>PathOfOptimizing</AssemblyName>
     <RootNamespace>Otimizador.App</RootNamespace>
     <Product>Path of Optimizing</Product>
-    <Version>1.2.1</Version>
+    <Version>1.2.2</Version>
     <ApplicationIcon>icone.ico</ApplicationIcon>
     <AssemblyTitle>Path of Optimizing</AssemblyTitle>
     <NoWarn>$(NoWarn);WPF0001</NoWarn>

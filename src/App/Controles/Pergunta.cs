@@ -101,7 +101,7 @@ public static class Pergunta
         var (janela, corpo, botoes) = Montar(dono, titulo, erro: false);
         var escolha = opcoes.Length - 1;
         // Mais de duas saídas com texto longo não cabem lado a lado: uma embaixo da outra, largura inteira
-        var empilhar = opcoes.Length > 2;
+        var empilhar = opcoes.Length > 3 || opcoes.Sum(o => o.Length) > 44;
         if (empilhar)
         {
             botoes.Orientation = Orientation.Vertical;
