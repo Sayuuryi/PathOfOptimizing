@@ -456,10 +456,12 @@ local function contribuicao(sem, com)
 end
 
 -- presentes: nodos que entraram e já estão alocados na árvore atual (o ganho é a build com ele menos sem ele)
-local function listaDescritiva(conjunto, build, entra, presentes)
+-- removidos: o que sai na mesma troca; o ganho de quem entra é medido já sem eles, para os dois lados somarem a troca
+local function listaDescritiva(conjunto, build, entra, presentes, removidos)
 	local r = { }
 	local calcFunc = build.calcsTab:GetMiscCalculator()
-	local base = estatisticas(calcFunc({ }))
+	local semRemovidos = entra and removidos and next(removidos) and removidos or nil
+	local base = estatisticas(calcFunc(semRemovidos and { removeNodes = semRemovidos } or { }))
 	local clusters = mapaClusters(build)
 	for node in pairs(conjunto) do
 		local d = descreverNodo(node, build, clusters)
@@ -467,7 +469,8 @@ local function listaDescritiva(conjunto, build, entra, presentes)
 			d.impacto = contribuicao(estatisticas(calcFunc({ removeNodes = { [node] = true } })), base)
 		else
 			-- Entra: o que ele acrescenta; sai: o que se perde sem ele (sai negativo, em vermelho)
-			d.impacto = contribuicao(base, estatisticas(calcFunc(entra and { addNodes = { [node] = true } } or { removeNodes = { [node] = true } })))
+			d.impacto = contribuicao(base, estatisticas(calcFunc(entra and { addNodes = { [node] = true }, removeNodes = semRemovidos }
+				or { removeNodes = { [node] = true } })))
 		end
 		d.valeZero = #d.impacto == 0 or nil
 		t_insert(r, d)
@@ -896,7 +899,7 @@ local function buscarTrocas(build, ctx, trocas, pontosLivres, maxTrocas, avancar
 		local estadoAntes = build.spec:CreateUndoState()
 		local registro = {
 			remover = trocas and troca.rem and listaDescritiva(troca.rem.nodos, build, false) or { },
-			adicionar = trocas and listaDescritiva(troca.add.conjunto, build, true) or { },
+			adicionar = trocas and listaDescritiva(troca.add.conjunto, build, true, false, troca.rem and troca.rem.nodos) or { },
 			pontosRemovidos = troca.rem and troca.rem.pontos or 0,
 			pontosAdicionados = troca.add.pontos,
 		}

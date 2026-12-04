@@ -300,9 +300,11 @@ end
 function M.naoCalculadas(node)
 	local r
 	for i, m in ipairs(node and node.mods or { }) do
-		if (not m.list or m.extra) and node.sd and node.sd[i] then
+		-- Linha em branco (separador do PoB) não é efeito
+		local texto = node.sd and node.sd[i] and semCores(node.sd[i]):match("^%s*(.-)%s*$")
+		if (not m.list or m.extra) and texto and texto ~= "" then
 			r = r or { }
-			t_insert(r, semCores(node.sd[i]))
+			t_insert(r, texto)
 		end
 	end
 	return r

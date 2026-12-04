@@ -112,7 +112,8 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel>
-                    <TextBlock Text="{DynamicResource t.saiDaArvore}" Foreground="{StaticResource Vermelho}" FontSize="12" FontWeight="Bold" Margin="0,0,0,4"/>
+                    <TextBlock Text="{DynamicResource t.saiDaArvore}" Foreground="{StaticResource Vermelho}" FontSize="12" FontWeight="Bold"/>
+                    <TextBlock Text="{DynamicResource t.saiExplica}" Foreground="{StaticResource Apagado}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"/>
                     <TextBlock Text="{DynamicResource t.nadaSai}" Foreground="{StaticResource Apagado}" FontSize="13">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
@@ -129,7 +130,8 @@
                 </StackPanel>
                 <Rectangle Grid.Column="1" Width="1" Fill="#3A3A3A" HorizontalAlignment="Center"/>
                 <StackPanel Grid.Column="2">
-                    <TextBlock Text="{DynamicResource t.entraNaArvore}" Foreground="{StaticResource Verde}" FontSize="12" FontWeight="Bold" Margin="0,0,0,4"/>
+                    <TextBlock Text="{DynamicResource t.entraNaArvore}" Foreground="{StaticResource Verde}" FontSize="12" FontWeight="Bold"/>
+                    <TextBlock Text="{DynamicResource t.entraExplica}" Foreground="{StaticResource Apagado}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"/>
                     <ItemsControl ItemsSource="{Binding Adicionar}" ItemTemplate="{StaticResource ModeloNodo}"/>
                 </StackPanel>
             </Grid>
