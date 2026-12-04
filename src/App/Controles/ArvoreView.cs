@@ -62,8 +62,10 @@ public sealed partial class ArvoreView : FrameworkElement
     private sealed record Pedaco(int Camada, Rect Limites, DrawingGroup Desenho);
     // Um desenho completo do PoB (árvore atual, um passo do guia...), pronto para mostrar
     // Limites = o que foi desenhado de fato (as ascendências ficam fora do quadrado da árvore do PoB)
+    // Id identifica a cena nos ladrilhos; BaseId e Mudancas dizem o que mudou desde a cena usada de base (null = tudo)
     private sealed record Cena(List<Pedaco> Pedacos, double Lado, Rect Limites, BitmapSource? Fundo, Rect FundoTile,
-        Dictionary<(int, int, int), Grupo> Grupos);
+        Dictionary<(int, int, int), Grupo> Grupos, int Id, int BaseId, List<Rect>? Mudancas);
+    private static int _proximaCena;
     // Linhas do motor de um pedaço; pedaço com as mesmas linhas da cena anterior é reaproveitado sem remontar
     private sealed record Grupo(List<string> Linhas, Pedaco? Pedaco);
 
@@ -116,14 +118,6 @@ public sealed partial class ArvoreView : FrameworkElement
     private readonly DrawingVisual _camadaDica = new();
     private bool _redesenharNoQuadro;
 
-    // Câmera com que a camada da árvore foi desenhada; zoom e arraste só transformam essa imagem até o redesenho nítido
-    private double _escalaGravada = 1;
-    private Vector _deslocGravado;
-    private Rect _mundoGravado = Rect.Empty;
-    private readonly DispatcherTimer _nitidez;
-    // Sobra desenhada em volta da tela (fração da tela de cada lado) para o arraste não mostrar borda vazia
-    private const double Sobra = 0.35;
-
     private FormattedText? _textoAviso;
     private List<FormattedText> _textosDica = new();
     private string _mensagem = "Carregue uma build para ver a árvore.";
@@ -148,13 +142,11 @@ public sealed partial class ArvoreView : FrameworkElement
         ClipToBounds = true;
         Focusable = true;
         RenderOptions.SetBitmapScalingMode(_camadaArvore, BitmapScalingMode.HighQuality);
-        // A placa de vídeo guarda a árvore desenhada como imagem: mover e ampliar não desenha tudo de novo
-        _camadaArvore.CacheMode = new BitmapCache { EnableClearType = false, SnapsToDevicePixels = false, RenderAtScale = 1 };
-        _nitidez = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(110) };
-        _nitidez.Tick += (_, _) =>
+        _timerVisaoGeral = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(1200) };
+        _timerVisaoGeral.Tick += (_, _) =>
         {
-            _nitidez.Stop();
-            DesenharCamadaArvore();
+            _timerVisaoGeral.Stop();
+            if (_cena is { } c) GerarVisaoGeral(c, ++_geracao);
         };
         AddVisualChild(_camadaArvore);
         AddVisualChild(_camadaDica);
@@ -213,6 +205,7 @@ public sealed partial class ArvoreView : FrameworkElement
         _cenas.Clear();
         _cena = null;
         _visaoGeral = null;
+        _ladrilhos.Clear();
         _geracao++;
         DesenharCamadaArvore();
     }
@@ -229,8 +222,16 @@ public sealed partial class ArvoreView : FrameworkElement
     public void MostrarCena(string chave)
     {
         if (!_cenas.TryGetValue(chave, out var cena) || ReferenceEquals(cena, _cena)) return;
+        var velha = _cena;
         _cena = cena;
-        GerarVisaoGeral(cena, ++_geracao);
+        InvalidarLadrilhos(velha, cena);
+        // A imagem da árvore inteira é pesada: com a árvore pequena na tela vem já, senão quando as mudanças param
+        if (_visaoGeral is null || UsandoVisaoGeral()) GerarVisaoGeral(cena, ++_geracao);
+        else
+        {
+            _timerVisaoGeral.Stop();
+            _timerVisaoGeral.Start();
+        }
         DesenharCamadaArvore();
     }
 
@@ -258,6 +259,7 @@ public sealed partial class ArvoreView : FrameworkElement
         var deslocar = Congelar(new TranslateTransform(-lado / 2, -lado / 2));
         var pedacos = new List<Pedaco>(grupos.Count);
         var novos = new Dictionary<(int, int, int), Grupo>(grupos.Count);
+        var mudancas = anterior is null ? null : new List<Rect>();
         var limites = Rect.Empty;
         foreach (var (chave, linhas) in grupos.OrderBy(g => g.Key))
         {
@@ -283,13 +285,54 @@ public sealed partial class ArvoreView : FrameworkElement
                 g.Freeze();
                 pedaco = g.Bounds.IsEmpty ? null : new Pedaco(chave.Item1, g.Bounds, g);
             }
+            if (mudancas is not null && (anterior is null || !anterior.Grupos.TryGetValue(chave, out var v0) || !ReferenceEquals(v0.Pedaco, pedaco)))
+            {
+                // Só a área das chamadas que entraram ou saíram (um clique muda poucas), não o pedaço inteiro
+                if (anterior is not null && anterior.Grupos.TryGetValue(chave, out var v1))
+                {
+                    var velhas = v1.Linhas.ToHashSet();
+                    var atuais = linhas.ToHashSet();
+                    foreach (var l in linhas.Where(l => !velhas.Contains(l)).Concat(v1.Linhas.Where(l => !atuais.Contains(l))))
+                        if (AreaDaLinha(l, lado) is { } r) mudancas.Add(r);
+                }
+                else if (pedaco is not null) mudancas.Add(pedaco.Limites);
+            }
             novos[chave] = new Grupo(linhas, pedaco);
             if (pedaco is null) continue;
             pedacos.Add(pedaco);
             limites.Union(pedaco.Limites);
         }
         if (limites.IsEmpty) limites = new Rect(-lado / 2, -lado / 2, lado, lado);
-        return new Cena(pedacos, lado, limites, fundo, tile, novos);
+        // Pedaço que existia e sumiu também conta como mudança
+        if (mudancas is not null && anterior is not null)
+            foreach (var (chave, g) in anterior.Grupos)
+                if (!novos.ContainsKey(chave) && g.Pedaco is not null) mudancas.Add(g.Pedaco.Limites);
+        return new Cena(pedacos, lado, limites, fundo, tile, novos, Interlocked.Increment(ref _proximaCena), anterior?.Id ?? 0, mudancas);
+    }
+
+    // Área que uma chamada ocupa, em coordenadas da cena (com folga para borda e brilho)
+    private static Rect? AreaDaLinha(string linha, double lado)
+    {
+        if (!Chave(linha, out _, out var inicio) || Ler(linha[inicio..]) is not { } c || c.P.Length < 2) return null;
+        var p = c.P;
+        double x0, y0, x1, y1;
+        switch (c.T)
+        {
+            case 'i' when p.Length == 4:
+                (x0, y0, x1, y1) = (Math.Min(p[0], p[0] + p[2]), Math.Min(p[1], p[1] + p[3]), Math.Max(p[0], p[0] + p[2]), Math.Max(p[1], p[1] + p[3]));
+                break;
+            case 'q' when p.Length == 8:
+                x0 = Math.Min(Math.Min(p[0], p[2]), Math.Min(p[4], p[6]));
+                x1 = Math.Max(Math.Max(p[0], p[2]), Math.Max(p[4], p[6]));
+                y0 = Math.Min(Math.Min(p[1], p[3]), Math.Min(p[5], p[7]));
+                y1 = Math.Max(Math.Max(p[1], p[3]), Math.Max(p[5], p[7]));
+                break;
+            default:
+                // Texto: tamanho não conhecido aqui; folga larga
+                (x0, y0, x1, y1) = (p[0] - 400, p[1] - 100, p[0] + 400, p[1] + 100);
+                break;
+        }
+        return new Rect(x0 - lado / 2 - 8, y0 - lado / 2 - 8, x1 - x0 + 16, y1 - y0 + 16);
     }
 
     // "camada rx ry resto": só os três inteiros do começo; inicio = onde o resto começa
@@ -392,17 +435,11 @@ public sealed partial class ArvoreView : FrameworkElement
 
     private static double EscalaVisaoGeral(Rect b) => LadoVisaoGeral / Math.Max(b.Width, b.Height);
 
-    // Fundo repetido (como o PoB cobre a janela) e só o que está visível; custo limitado em qualquer zoom
+    // Fundo repetido (como o PoB cobre a janela), a imagem da árvore inteira por baixo e os ladrilhos visíveis por cima
     private void DesenharCamadaArvore()
     {
-        _nitidez.Stop();
-        _escalaGravada = _escala;
-        _deslocGravado = _deslocamento;
-        _camadaArvore.Transform = null;
         using var dc = _camadaArvore.RenderOpen();
-        var (largura, altura) = (Math.Max(ActualWidth, 1), Math.Max(ActualHeight, 1));
-        var tela = new Rect(-largura * Sobra, -altura * Sobra, largura * (1 + 2 * Sobra), altura * (1 + 2 * Sobra));
-        _mundoGravado = new Rect(ParaMundo(tela.TopLeft), ParaMundo(tela.BottomRight));
+        var tela = new Rect(0, 0, Math.Max(ActualWidth, 1), Math.Max(ActualHeight, 1));
         if (_cena is not { } cena) return;
         if (cena.Fundo is not null)
         {
@@ -416,21 +453,12 @@ public sealed partial class ArvoreView : FrameworkElement
             pincel.Freeze();
             dc.DrawRectangle(pincel, null, tela);
         }
-        // O DPI já inclui a escala da interface: a imagem de visão geral só serve enquanto não aparece ampliada além dela
-        var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        if (_visaoGeral is not null && _escala * dpi <= EscalaVisaoGeral(_limitesVisaoGeral) * 1.15)
+        if (_visaoGeral is not null)
         {
             var b = _limitesVisaoGeral;
             dc.DrawImage(_visaoGeral, new Rect(b.X * _escala + _deslocamento.X, b.Y * _escala + _deslocamento.Y, b.Width * _escala, b.Height * _escala));
         }
-        else
-        {
-            var visivel = _mundoGravado;
-            dc.PushTransform(new MatrixTransform(_escala, 0, 0, _escala, _deslocamento.X, _deslocamento.Y));
-            foreach (var p in cena.Pedacos)
-                if (p.Limites.IntersectsWith(visivel)) dc.DrawDrawing(p.Desenho);
-            dc.Pop();
-        }
+        if (!UsandoVisaoGeral()) DesenharLadrilhos(dc, cena, tela);
         Aneis(dc, _travados, AnelTravado);
         Aneis(dc, _marcasSai, AnelSai);
         Aneis(dc, _marcasEntra, AnelEntra);
@@ -569,27 +597,11 @@ public sealed partial class ArvoreView : FrameworkElement
     {
         _escala = escala;
         _deslocamento = new Vector(ActualWidth / 2 - centro.X * escala, ActualHeight / 2 - centro.Y * escala);
-        MoverCamera();
+        PedirRedesenho();
         if (_sobMouse is not null) DesenharDica();
     }
 
-    // Zoom e arraste: a imagem já desenhada é ampliada ou movida na hora; o desenho nítido vem quando o movimento para
-    // (ou já, se a tela saiu do que foi desenhado ou a ampliação ficou grande demais)
-    private void MoverCamera()
-    {
-        var s = _escala / _escalaGravada;
-        var visivel = new Rect(ParaMundo(new Point(0, 0)), ParaMundo(new Point(ActualWidth, ActualHeight)));
-        if (_redesenharNoQuadro || s < 0.6 || s > 2.5 || !_mundoGravado.Contains(visivel))
-        {
-            PedirRedesenho();
-            return;
-        }
-        _camadaArvore.Transform = new MatrixTransform(s, 0, 0, s, _deslocamento.X - _deslocGravado.X * s, _deslocamento.Y - _deslocGravado.Y * s);
-        _nitidez.Stop();
-        _nitidez.Start();
-    }
-
-    // Mudança no conteúdo pede no máximo um redesenho por quadro da tela
+    // Zoom, arraste e mudanças pedem no máximo um redesenho por quadro da tela (só posiciona ladrilhos prontos)
     private void PedirRedesenho()
     {
         if (_redesenharNoQuadro) return;
@@ -658,7 +670,7 @@ public sealed partial class ArvoreView : FrameworkElement
         if (ArtePob.Arquivo(caminho) is not { } fonte || uv.Length < 4) return;
         if (uv.Any(v => v < -0.001 || v > 1.001))
         {
-            Ladrilho(dc, caminho, col, p, uv);
+            TexturaRepetida(dc, caminho, col, p, uv);
             return;
         }
         double u1 = uv[0] * fonte.PixelWidth, v1 = uv[1] * fonte.PixelHeight, u2 = uv[2] * fonte.PixelWidth, v2 = uv[3] * fonte.PixelHeight;
@@ -673,7 +685,7 @@ public sealed partial class ArvoreView : FrameworkElement
     }
 
     // Textura repetida (fundo da árvore): cada unidade de coordenada é uma cópia da imagem
-    private static void Ladrilho(DrawingContext dc, string caminho, Color col, double[] p, double[] uv)
+    private static void TexturaRepetida(DrawingContext dc, string caminho, Color col, double[] p, double[] uv)
     {
         var du = uv[2] - uv[0];
         var dv = uv[3] - uv[1];
@@ -898,7 +910,7 @@ public sealed partial class ArvoreView : FrameworkElement
         var fator = e.Delta > 0 ? 1.2 : 1 / 1.2;
         _escala = Math.Clamp(_escala * fator, 0.01, 1.5);
         _deslocamento = new Vector(p.X - mundo.X * _escala, p.Y - mundo.Y * _escala);
-        MoverCamera();
+        PedirRedesenho();
         e.Handled = true;
     }
 
@@ -932,7 +944,7 @@ public sealed partial class ArvoreView : FrameworkElement
         if (_arrasteInicio is { } inicio)
         {
             _deslocamento = _deslocamentoInicio + (_posMouse - inicio);
-            MoverCamera();
+            PedirRedesenho();
             return;
         }
         // Só conta como "em cima" dentro do nodo (mínimo de 6 px na tela quando a árvore está pequena)
