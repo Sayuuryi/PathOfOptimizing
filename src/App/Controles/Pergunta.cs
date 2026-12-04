@@ -8,6 +8,9 @@ namespace Otimizador.App.Controles;
 // Janelas pequenas (nome, confirmação, mensagem) no mesmo visual do aviso do canto, no lugar da MessageBox do Windows
 public static class Pergunta
 {
+    // Mesma escala da janela principal, para o texto não ficar menor que o resto
+    public static double Escala { get; set; } = 1;
+
     private static Brush Recurso(string chave, Brush padrao) => Application.Current?.TryFindResource(chave) as Brush ?? padrao;
 
     private static (Window Janela, StackPanel Corpo, StackPanel Botoes) Montar(Window? dono, string titulo, bool erro)
@@ -20,7 +23,7 @@ public static class Pergunta
         {
             Title = titulo,
             Owner = dono,
-            Content = new Border { BorderBrush = cor, BorderThickness = new Thickness(1), Background = Brushes.Black, Child = corpo },
+            Content = new Border { BorderBrush = cor, BorderThickness = new Thickness(1), Background = Brushes.Black, Child = corpo, LayoutTransform = new ScaleTransform(Escala, Escala) },
             SizeToContent = SizeToContent.WidthAndHeight,
             ResizeMode = ResizeMode.NoResize,
             WindowStyle = WindowStyle.None,

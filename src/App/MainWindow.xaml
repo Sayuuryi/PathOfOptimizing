@@ -136,14 +136,15 @@
         </DataTemplate>
     </Window.Resources>
 
-    <Grid>
+    <!-- Raiz escalada pelo tamanho da janela (ou pela escolha nas configurações) -->
+    <Grid x:Name="Raiz">
         <!-- Fundo da janela igual ao do PoB: Background2 da árvore repetido a 50% -->
         <Rectangle x:Name="FundoJanela" Fill="Black"/>
         <Rectangle Fill="Black" Opacity="0.5"/>
 
         <Grid Margin="10,6,10,8">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="380"/>
+                <ColumnDefinition x:Name="ColunaEsquerda" Width="380" MinWidth="320" MaxWidth="620"/>
                 <ColumnDefinition Width="10"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
@@ -152,6 +153,10 @@
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
+
+            <!-- Arrastar para alargar a coluna da esquerda -->
+            <GridSplitter Grid.Row="1" Grid.Column="1" Width="10" HorizontalAlignment="Stretch" Background="Transparent"
+                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Cursor="SizeWE" DragCompleted="Divisoria_DragCompleted"/>
 
             <!-- Barra de cima: nome à esquerda; ações e o botão de configurações no canto direito -->
             <DockPanel Grid.ColumnSpan="3" Margin="0,0,0,2" LastChildFill="True">
@@ -186,7 +191,7 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*" MinHeight="240"/>
                 </Grid.RowDefinitions>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,4,0" MaxHeight="560">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,4,0" MaxHeight="660">
                     <StackPanel>
                         <HeaderedContentControl Style="{StaticResource Secao}" Header="{DynamicResource t.secaoBuild}" x:Name="SecaoBuild">
                             <StackPanel>
@@ -290,7 +295,9 @@
                                     <Button x:Name="BotaoLimparProtegidos" DockPanel.Dock="Right" Content="{DynamicResource t.limpar}" Click="LimparProtegidos_Click" Padding="8,1" IsEnabled="False"/>
                                     <TextBlock x:Name="TextoProtegidos" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                 </DockPanel>
-                                <CheckBox x:Name="ChkProtegerCondicoes" Content="{DynamicResource t.protegerCondicoes}" ToolTip="{DynamicResource t.protegerCondicoesDica}" IsChecked="True" Margin="0,6,0,0"/>
+                                <CheckBox x:Name="ChkProtegerCondicoes" ToolTip="{DynamicResource t.protegerCondicoesDica}" IsChecked="True" Margin="0,6,0,0">
+                                    <TextBlock Text="{DynamicResource t.protegerCondicoes}" TextWrapping="Wrap"/>
+                                </CheckBox>
                                 <CheckBox x:Name="ChkAvancado" Content="{DynamicResource t.avancadas}" Foreground="{StaticResource Apagado}" Margin="0,4,0,0"/>
                                 <StackPanel Visibility="{Binding IsChecked, ElementName=ChkAvancado, Converter={StaticResource BoolVis}}" Margin="26,2,0,0">
                                     <CheckBox x:Name="ChkResist" Content="{DynamicResource t.manterResist}" IsChecked="True" Margin="0,2,0,3"/>
@@ -309,6 +316,9 @@
                                 <!-- Um botão só: vira "Parar" durante a otimização, sem sumir nem piscar -->
                                 <Button x:Name="BotaoOtimizar" Content="{DynamicResource t.otimizar}" Click="Otimizar_Click" Height="36" Margin="0,12,0,0"
                                         Style="{StaticResource BotaoPrincipal}" IsEnabled="False"/>
+                                <!-- Monta a árvore de novo a partir da classe, com os itens e joias da build -->
+                                <Button x:Name="BotaoReiniciar" Content="{DynamicResource t.reinicializar}" Click="Reinicializar_Click" Height="30" Margin="0,6,0,0"
+                                        ToolTip="{DynamicResource t.reinicializarDica}" IsEnabled="False"/>
                                 <ProgressBar x:Name="Progresso" Margin="0,8,0,0" Visibility="Hidden"/>
                                 <TextBlock x:Name="TextoProgresso" Style="{StaticResource Dica}" Margin="0,4,0,0"/>
                             </StackPanel>
@@ -322,7 +332,7 @@
                         <DockPanel DockPanel.Dock="Top" Margin="0,0,14,4">
                             <TextBlock DockPanel.Dock="Right" Text="Δ" Style="{StaticResource Rotulo}" Width="62" TextAlignment="Right"/>
                             <TextBlock DockPanel.Dock="Right" x:Name="TextoColunaAgora" Text="{DynamicResource t.original}" Style="{StaticResource Rotulo}"
-                                       Width="112" Margin="0,0,0,0"/>
+                                       Width="124" Margin="0,0,0,0"/>
                             <TextBlock Style="{StaticResource Dica}" Text="ⓘ" ToolTip="{DynamicResource t.statsDica}" Cursor="Help"/>
                         </DockPanel>
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -334,12 +344,12 @@
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="6"/>
-                                                    <ColumnDefinition Width="112"/>
+                                                    <ColumnDefinition Width="124"/>
                                                     <ColumnDefinition Width="62"/>
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock c:TextoPob.Texto="{Binding Rotulo}" FontSize="12" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Grid.Column="2" c:TextoPob.Texto="{Binding Valor}" FontSize="12" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Grid.Column="3" Text="{Binding Delta}" Foreground="{Binding CorDelta}" FontSize="12" HorizontalAlignment="Right"/>
+                                                <TextBlock c:TextoPob.Texto="{Binding Rotulo}" FontSize="13" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Grid.Column="2" c:TextoPob.Texto="{Binding Valor}" FontSize="13" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Grid.Column="3" Text="{Binding Delta}" Foreground="{Binding CorDelta}" FontSize="13" HorizontalAlignment="Right"/>
                                             </Grid>
                                         </Border>
                                         <DataTemplate.Triggers>
@@ -375,7 +385,7 @@
                 <!-- Guia: passos à esquerda, árvore do PoB com o passo escolhido -->
                 <Grid Grid.Row="1" x:Name="PainelGuia">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="250"/>
+                        <ColumnDefinition Width="280"/>
                         <ColumnDefinition Width="8"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
@@ -386,6 +396,8 @@
                                 <Button x:Name="BotaoAnterior" Content="{DynamicResource t.anterior}" Click="PassoAnterior_Click" Margin="0,0,3,0" IsEnabled="False"/>
                                 <Button x:Name="BotaoProximo" Content="{DynamicResource t.proximo}" Click="PassoProximo_Click" Margin="3,0,0,0" IsEnabled="False"/>
                             </UniformGrid>
+                            <TextBlock x:Name="TextoSemPassos" DockPanel.Dock="Bottom" Style="{StaticResource Dica}" Text="{DynamicResource t.semPassos}"
+                                       TextWrapping="Wrap" Margin="10,0,10,10"/>
                             <ListBox x:Name="ListaPassos" Margin="6,0,6,0" SelectionChanged="ListaPassos_SelectionChanged"
                                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
                                 <ListBox.ItemTemplate>
@@ -394,8 +406,8 @@
                                             <TextBlock DockPanel.Dock="Left" Text="{Binding Rotulo}" Width="30" FontSize="16" FontWeight="Bold"
                                                        Foreground="{StaticResource Ouro}" VerticalAlignment="Top"/>
                                             <StackPanel>
-                                                <TextBlock Text="{Binding Titulo}" Foreground="{Binding CorTitulo}" FontWeight="Bold" FontSize="13" TextTrimming="CharacterEllipsis"/>
-                                                <TextBlock Text="{Binding Sub}" Foreground="{StaticResource Apagado}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Titulo}" Foreground="{Binding CorTitulo}" FontWeight="Bold" FontSize="14" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Sub}" Foreground="{StaticResource Apagado}" FontSize="13" TextTrimming="CharacterEllipsis"/>
                                                 <TextBlock Text="{Binding Alerta}" Foreground="{StaticResource Aviso}" FontSize="12" TextTrimming="CharacterEllipsis">
                                                     <TextBlock.Style>
                                                         <Style TargetType="TextBlock">
@@ -531,6 +543,7 @@
                     <Grid DockPanel.Dock="Top">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                     <HeaderedContentControl Style="{StaticResource Secao}" Header="{DynamicResource t.idioma}" Margin="0,0,8,0">
@@ -542,7 +555,13 @@
                             <TextBlock Style="{StaticResource Dica}" Text="ⓘ" ToolTip="{DynamicResource t.idiomaDica}" VerticalAlignment="Center" Margin="8,0,0,0" Cursor="Help"/>
                         </StackPanel>
                     </HeaderedContentControl>
-                    <HeaderedContentControl Grid.Column="1" Style="{StaticResource Secao}" Header="{DynamicResource t.atualizacoes}">
+                    <HeaderedContentControl Grid.Column="1" Style="{StaticResource Secao}" Header="{DynamicResource t.tamanhoInterface}" Margin="0,0,8,0">
+                        <StackPanel Orientation="Horizontal">
+                            <ComboBox x:Name="ComboEscala" Width="150" SelectionChanged="Escala_Changed"/>
+                            <TextBlock Style="{StaticResource Dica}" Text="ⓘ" ToolTip="{DynamicResource t.tamanhoDica}" VerticalAlignment="Center" Margin="8,0,0,0" Cursor="Help"/>
+                        </StackPanel>
+                    </HeaderedContentControl>
+                    <HeaderedContentControl Grid.Column="2" Style="{StaticResource Secao}" Header="{DynamicResource t.atualizacoes}">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock x:Name="TextoVersao" VerticalAlignment="Center" Margin="0,0,16,0"/>
                             <CheckBox x:Name="ChkProcurarAtualizacoes" Content="{DynamicResource t.procurarAoAbrir}" VerticalAlignment="Center" Margin="0,0,16,0"

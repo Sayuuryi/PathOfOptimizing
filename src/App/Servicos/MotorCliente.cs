@@ -116,6 +116,8 @@ public sealed class MotorCliente : IDisposable
             msg["id"] = id;
             var tcs = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
             _pendentes[id] = tcs;
+            // O motor pode ter fechado entre a checagem acima e o registro do pedido; sem isso a espera não acabaria
+            if (_processo.HasExited && _pendentes.TryRemove(id, out _)) throw new InvalidOperationException("O motor de cálculo foi encerrado.");
             await _processo.StandardInput.WriteLineAsync(msg.ToJsonString());
             await _processo.StandardInput.FlushAsync();
             return await tcs.Task;

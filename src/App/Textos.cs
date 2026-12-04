@@ -71,7 +71,7 @@ public static class Textos
         ["secaoPersonagem"] = ("Personagem", "Character"),
         ["secaoOtimizacao"] = ("Otimização", "Optimization"),
         ["objetivo"] = ("Objetivo:", "Goal:"),
-        ["perdaMaxima"] = ("Perda máxima em qualquer stat (%)", "Max loss on any stat (%)"),
+        ["perdaMaxima"] = ("Quanto as outras stats podem cair (%)", "How much other stats may drop (%)"),
         ["perdaDica"] = ("Nenhuma troca pode derrubar mais que isso, em relação à build original: DPS, Hit Pool, maior golpe, vida, ES, ward, mana, mana e vida sem reserva, regeneração de mana, armadura, evasão, bloqueio e supressão. A stat do objetivo escolhido fica de fora. Trocas que fazem o PoB mostrar um aviso novo (ex.: auras sem mana) são desfeitas.",
             "No swap may lower any of these by more than this, compared with the original build: DPS, Hit Pool, max hit, life, ES, ward, mana, unreserved mana and life, mana regen, armour, evasion, block and suppression. The chosen goal is excluded. Swaps that make PoB show a new warning (e.g. auras without mana) are undone."),
         ["manterResist"] = ("Manter resistências no máximo", "Keep resistances capped"),
@@ -83,6 +83,18 @@ public static class Textos
         ["pontosRamo"] = ("Pontos por troca (ramo)", "Points per swap (branch)"),
         ["otimizar"] = ("Otimizar árvore", "Optimize tree"),
         ["parar"] = ("Parar", "Stop"),
+        ["reinicializar"] = ("Reinicialização otimizada", "Optimized respec"),
+        ["reinicializarDica"] = ("Monta a árvore de novo a partir do início da classe, sem se prender à rota atual, de acordo com os itens e as joias equipados. Ficam só a ascendência, os soquetes com joia, os nodos protegidos e as keystones (se a opção de trocá-las estiver desligada). Depois compara com a árvore atual otimizada, refaz trechos da rota para tentar achar caminhos melhores e só fica com o resultado se ele respeitar as mesmas regras e for melhor. Demora alguns minutos.",
+            "Rebuilds the tree from the class start, without sticking to the current route, based on the equipped items and jewels. Only the ascendancy, sockets with jewels, protected nodes and keystones (unless swapping them is on) stay. Then it compares with the optimized current tree, rebuilds parts of the route looking for better paths and only keeps the result if it follows the same rules and is better. Takes a few minutes."),
+        ["stReiniciando"] = ("Montando a árvore do zero com os itens e as joias da build...", "Building the tree from scratch with the build's items and jewels..."),
+        ["msgReiniciando"] = ("Montando a árvore do zero e testando rotas novas... isso leva alguns minutos.", "Building the tree from scratch and testing new routes... this takes a few minutes."),
+        ["stProgressoReinicio"] = ("{0} ({1:0}/{2:0})", "{0} ({1:0}/{2:0})"),
+        ["arvoreRefeita"] = ("Árvore refeita", "Rebuilt tree"),
+        ["reinicioDoZero"] = ("A árvore montada do zero ficou melhor que a atual e foi a base do resultado.", "The tree built from scratch beat the current one and was the base of the result."),
+        ["reinicioDaAtual"] = ("A árvore montada do zero ficou pior que a atual; o resultado parte da árvore atual com a rota refeita onde valeu a pena.", "The tree built from scratch was worse than the current one; the result starts from the current tree with the route rebuilt where it paid off."),
+        ["reinicioIgualNormal"] = ("Nenhuma rota nova superou a árvore atual: o resultado é o mesmo da otimização normal, mostrado como um passo só.", "No new route beat the current tree: the result is the same as the normal optimization, shown as a single step."),
+        ["stReinicioSem"] = ("Nenhuma árvore nova ficou melhor que a atual com essas regras: {0}.", "No new tree beat the current one with these rules: {0}."),
+        ["stReinicioPronto"] = ("{0}: árvore refeita em {1:0} s ({2} pontos saem, {3} entram). Siga o guia ou copie o código para abrir no PoB.", "{0}: tree rebuilt in {1:0} s ({2} points out, {3} in). Follow the guide or copy the code to open in PoB."),
         ["secaoStats"] = ("Estatísticas do PoB", "PoB stats"),
         ["statsDica"] = ("Valores como na barra lateral do PoB. Δ = diferença desde o original; linhas em destaque mudaram neste passo.",
             "Values as in PoB's sidebar. Δ = change since the original; highlighted rows changed in this step."),
@@ -96,6 +108,10 @@ public static class Textos
         ["abaCalculos"] = ("Cálculos", "Calcs"),
         ["abaRegistro"] = ("Registro", "Log"),
         ["passos"] = ("Passos", "Steps"),
+        ["semPassos"] = ("Depois de otimizar, cada troca aparece aqui. Clique numa delas (ou use as setas) para ver na árvore.", "After optimizing, each swap shows up here. Click one (or use the arrow keys) to see it on the tree."),
+        ["tamanhoInterface"] = ("Tamanho da interface", "Interface size"),
+        ["tamanhoDica"] = ("Automático acompanha o tamanho da janela. Atalhos: Ctrl + e Ctrl − aumentam e diminuem, Ctrl 0 volta ao automático.", "Automatic follows the window size. Shortcuts: Ctrl + and Ctrl − to grow or shrink, Ctrl 0 back to automatic."),
+        ["automatico"] = ("Automático", "Automatic"),
         ["passosDica"] = ("Clique num passo ou use as setas do teclado. A árvore e as estatísticas mostram a build naquele ponto.",
             "Click a step or use the arrow keys. The tree and the stats show the build at that point."),
         ["anterior"] = ("◀ Anterior", "◀ Previous"),
@@ -132,8 +148,8 @@ public static class Textos
         ["alertaCondicao"] = ("⚠ depende de \"{0}\" (desligado)", "⚠ needs \"{0}\" (off)"),
         ["perdaGrande"] = ("Atenção: {0}", "Warning: {0}"),
 
-        ["msgArvoreAtual"] = ("Árvore atual da build, desenhada pelo PoB. Clique em 'Otimizar árvore' para montar o guia de trocas.",
-            "The build's current tree, drawn by PoB. Click 'Optimize tree' to build the swap guide."),
+        ["msgArvoreAtual"] = ("Esta é a árvore da build, desenhada pelo PoB. Escolha o objetivo à esquerda e clique em 'Otimizar árvore' (trocas pequenas, rápido) ou 'Reinicialização otimizada' (refaz a árvore inteira, demora mais).",
+            "This is the build's tree, drawn by PoB. Pick a goal on the left and click 'Optimize tree' (small swaps, fast) or 'Optimized respec' (rebuilds the whole tree, slower)."),
         ["msgProcurando"] = ("Procurando trocas... cada troca encontrada aparece na lista de passos.", "Looking for swaps... each swap found shows up in the step list."),
         ["msgGuiaPronto"] = ("Guia pronto: clique nos passos (ou use as setas) para ver cada troca na árvore.", "Guide ready: click the steps (or use the arrows) to see each swap on the tree."),
         ["msgNenhuma"] = ("Nenhuma troca melhora a build com essas regras.", "No swap improves the build with these rules."),
@@ -146,7 +162,7 @@ public static class Textos
         ["erroPob"] = ("O Path of Building Community precisa estar instalado.", "Path of Building Community must be installed."),
         ["stLendoCodigo"] = ("Lendo o código...", "Reading the code..."),
         ["stCalculando"] = ("Calculando '{0}' no Path of Building...", "Calculating '{0}' in Path of Building..."),
-        ["stCarregada"] = ("'{0}' carregada. Escolha o que melhorar e clique em 'Otimizar árvore'.", "'{0}' loaded. Choose what to improve and click 'Optimize tree'."),
+        ["stCarregada"] = ("'{0}' carregada. Escolha o objetivo à esquerda e clique em 'Otimizar árvore'.", "'{0}' loaded. Pick a goal on the left and click 'Optimize tree'."),
         ["stBuscandoConta"] = ("Buscando personagens no site do PoE...", "Looking up characters on the PoE website..."),
         ["stPersonagens"] = ("{0} personagens encontrados. Escolha um e clique em 'Importar personagem'.", "{0} characters found. Choose one and click 'Import character'."),
         ["stBaixando"] = ("Baixando {0} do site do PoE...", "Downloading {0} from the PoE website..."),
@@ -179,7 +195,7 @@ public static class Textos
             "Warning: character imported without settings (enemy, buffs, charges). DPS may differ from your saved PoB build."),
         ["classeNivel"] = ("{0} · nível {1}", "{0} · level {1}"),
         ["skillPrincipal"] = ("Skill principal: {0}", "Main skill: {0}"),
-        ["pontosArvore"] = ("Pontos na árvore: {0} de {1} · versão {2}", "Tree points: {0} of {1} · version {2}"),
+        ["pontosArvore"] = ("Pontos na árvore: {0} de {1} · árvore {2}", "Tree points: {0} of {1} · tree {2}"),
         ["itensJoias"] = ("{0} itens equipados e {1} joias na árvore ficam como estão.", "{0} equipped items and {1} tree jewels stay as they are."),
         ["avisosPob"] = ("Avisos do PoB: {0}", "PoB warnings: {0}"),
 
@@ -207,8 +223,8 @@ public static class Textos
         ["protegidos"] = ("Nodos protegidos: {0}", "Protected nodes: {0}"),
         ["protegidosDica"] = ("Clique direito num nodo da árvore para proteger ou soltar. Itens, joias e gemas nunca são mexidos pelo otimizador.", "Right-click a tree node to protect or release it. Items, jewels and gems are never changed by the optimizer."),
         ["limpar"] = ("Limpar", "Clear"),
-        ["protegerCondicoes"] = ("Proteger nodos que dependem de opções desligadas", "Protect nodes that depend on disabled options"),
-        ["protegerCondicoesDica"] = ("Com a opção desligada na Configuration, o PoB calcula esses nodos valendo zero (ex.: Fortify sem \"Are you Fortified?\"). Marcado, eles não saem.", "With the option off in the Configuration, PoB counts these nodes as zero (e.g. Fortify without \"Are you Fortified?\"). When ticked, they stay."),
+        ["protegerCondicoes"] = ("Manter nodos que o PoB não consegue medir", "Keep nodes PoB can't measure"),
+        ["protegerCondicoesDica"] = ("Alguns nodos dependem de uma opção desligada na Configuração (ex.: Fortify sem \"Are you Fortified?\") ou têm efeitos que o PoB não calcula. O PoB conta esses nodos como zero e eles pareceriam pontos de graça. Marcado, eles ficam na árvore.", "Some nodes need an option that is off in the Configuration (e.g. Fortify without \"Are you Fortified?\") or have effects PoB doesn't calculate. PoB counts them as zero, so they would look like free points. When ticked, they stay."),
         ["travadosAuto"] = ("{0} nodos protegidos por dependerem de opções desligadas.", "{0} nodes protected because they depend on disabled options."),
         ["naoCalcula"] = ("O PoB não calcula estas linhas (valem zero nos números):", "PoB doesn't calculate these lines (they count as zero):"),
         ["calculando"] = ("Calculando…", "Calculating…"),
@@ -270,6 +286,9 @@ public sealed class Preferencias
     public string Idioma { get; set; } = "pt";
     public bool ProcurarAtualizacoes { get; set; } = true;
     public Dictionary<string, List<int>> Protegidos { get; set; } = new();
+    // 0 = automático pelo tamanho da janela
+    public double Escala { get; set; }
+    public double LarguraEsquerda { get; set; }
 
     private static string Caminho => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OtimizadorArvorePoE", "preferencias.json");
 

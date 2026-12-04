@@ -21,8 +21,19 @@ By default it also keeps nodes that PoB can't value right now: effects that need
 
 Your items, jewels, gems and PoB configuration are never changed. Cluster jewel passives are part of the search, the same as regular nodes.
 
+### Optimized respec
+
+The normal search only swaps small branches near your current tree. **Optimized respec** goes further: it rebuilds the tree from the class start, keeping only the ascendancy, sockets with jewels, protected nodes and keystones (unless you allow swapping them), and spends your points again one path at a time, guided by your gear and jewels. Then it:
+
+1. compares that tree with your current tree after the normal swaps, and keeps the better one;
+2. tears down parts of the route (a whole region, or the weakest branches) and rebuilds them, keeping a round only if it's better and still follows every rule;
+3. shows the new tree as a single step in the guide, since in game it is a respec.
+
+It takes a few minutes and uses the same rules as the normal search. If no new tree beats yours, your tree stays as it is and the app tells you why.
+
 ## Features
 
+- **Optimized respec.** Rebuilds the whole tree from the class start around your gear and jewels and keeps it only if it beats your current one.
 - **Tree guide.** Walk through the swaps one at a time. The tree is drawn by PoB itself, with red rings on what leaves and green rings on what joins. The arrow keys work too.
 - **Exact numbers.** Every swap and every node shows the real change, like `Effective Hit Pool +4,219 (+8.6%)`. Hovering a node gives the same "Allocating this node will give you" comparison PoB shows, made by PoB's own function.
 - **Protected nodes.** Right-click any node to lock it. Locks are saved per build.

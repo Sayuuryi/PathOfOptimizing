@@ -46,6 +46,10 @@ public partial class MainWindow : Window
         Textos.Aplicar(_prefs.Idioma);
         InitializeComponent();
         ComboIdioma.SelectedIndex = Idioma == "en" ? 1 : 0;
+        Raiz.LayoutTransform = _escalaUi;
+        PreencherEscalas();
+        if (_prefs.LarguraEsquerda >= 320) ColunaEsquerda.Width = new GridLength(_prefs.LarguraEsquerda);
+        SizeChanged += (_, _) => AplicarEscala();
         ChkProcurarAtualizacoes.IsChecked = _prefs.ProcurarAtualizacoes;
         TextoVersao.Text = T("versaoAtual", Atualizador.TextoAtual);
         TextoVersaoTopo.Text = "v" + Atualizador.TextoAtual;
@@ -53,6 +57,7 @@ public partial class MainWindow : Window
         ListaTrocas.ItemsSource = _trocas;
         ListaPassos.ItemsSource = _passos;
         _trocas.CollectionChanged += (_, _) => TextoSemTrocas.Visibility = _trocas.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _passos.CollectionChanged += (_, _) => TextoSemPassos.Visibility = _passos.Count <= 1 ? Visibility.Visible : Visibility.Collapsed;
         PreencherObjetivos(0);
         Arvore.PassoPedido += d => Navegar(d);
         Arvore.NodoAlternado += AlternarProtegido;
@@ -75,8 +80,71 @@ public partial class MainWindow : Window
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape && Configuracoes.Visibility == Visibility.Visible) FecharConfiguracoes_Click(this, new RoutedEventArgs());
+            if (Keyboard.Modifiers != ModifierKeys.Control) return;
+            if (e.Key is Key.OemPlus or Key.Add) { MudarEscala(+0.1); e.Handled = true; }
+            else if (e.Key is Key.OemMinus or Key.Subtract) { MudarEscala(-0.1); e.Handled = true; }
+            else if (e.Key is Key.D0 or Key.NumPad0) { DefinirEscala(0); e.Handled = true; }
         };
         _iniciado = true;
+    }
+
+    private readonly ScaleTransform _escalaUi = new(1, 1);
+    private bool _mudandoEscala;
+
+    private static readonly double[] Escalas = [0, 1, 1.15, 1.3, 1.5, 1.75];
+
+    private void PreencherEscalas()
+    {
+        foreach (var e in Escalas)
+        {
+            var item = new ComboBoxItem { Tag = e };
+            if (e == 0) item.SetResourceReference(ContentControl.ContentProperty, "t.automatico");
+            else item.Content = $"{e * 100:0}%";
+            ComboEscala.Items.Add(item);
+        }
+        MarcarEscala();
+    }
+
+    private void MarcarEscala()
+    {
+        _mudandoEscala = true;
+        ComboEscala.SelectedIndex = Array.FindIndex(Escalas, x => Math.Abs(x - _prefs.Escala) < 0.001);
+        _mudandoEscala = false;
+    }
+
+    // Automático: a tela de 1500x920 é a base; janelas maiores crescem até 160%. Nunca passa do que cabe na janela
+    private void AplicarEscala()
+    {
+        if (ActualWidth <= 0) return;
+        var cabe = Math.Max(1, Math.Min(ActualWidth / 1180, ActualHeight / 720));
+        var e = _prefs.Escala > 0 ? _prefs.Escala : Math.Clamp(Math.Min(ActualWidth / 1500, ActualHeight / 920), 1, 1.6);
+        e = Math.Floor(Math.Min(e, cabe) * 20) / 20;
+        if (Math.Abs(_escalaUi.ScaleX - e) < 0.001) return;
+        _escalaUi.ScaleX = _escalaUi.ScaleY = e;
+        Arvore.EscalaInterface = e;
+        Controles.Pergunta.Escala = e;
+    }
+
+    private void DefinirEscala(double escala)
+    {
+        _prefs.Escala = escala;
+        _prefs.Salvar();
+        MarcarEscala();
+        AplicarEscala();
+    }
+
+    private void MudarEscala(double passo) => DefinirEscala(Math.Clamp(Math.Round((_escalaUi.ScaleX + passo) * 20) / 20, 0.8, 2));
+
+    private void Escala_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_mudandoEscala || (ComboEscala.SelectedItem as ComboBoxItem)?.Tag is not double escala) return;
+        DefinirEscala(escala);
+    }
+
+    private void Divisoria_DragCompleted(object sender, System.Windows.Controls.Primitives.DragCompletedEventArgs e)
+    {
+        _prefs.LarguraEsquerda = ColunaEsquerda.ActualWidth;
+        _prefs.Salvar();
     }
 
     private void PreencherObjetivos(int indice)
@@ -180,15 +248,18 @@ public partial class MainWindow : Window
         CaixaLog.ScrollToEnd();
     }
 
-    // Um botão só para otimizar e parar: ele não some nem pisca, só troca o texto
+    // O botão que começou a busca vira "Parar" sem sumir nem piscar; o outro fica desabilitado
     private void Ocupado(bool ocupado, bool otimizando = false)
     {
         _ocupado = ocupado;
         _otimizando = otimizando;
         AbasFonte.IsEnabled = !ocupado;
         GradeConfig.IsEnabled = !ocupado;
-        BotaoOtimizar.SetResourceReference(ContentControl.ContentProperty, otimizando ? "t.parar" : "t.otimizar");
-        BotaoOtimizar.IsEnabled = otimizando || (!ocupado && _xmlOriginal is not null);
+        var livre = !ocupado && _xmlOriginal is not null;
+        BotaoOtimizar.SetResourceReference(ContentControl.ContentProperty, otimizando && !_modoReinicio ? "t.parar" : "t.otimizar");
+        BotaoOtimizar.IsEnabled = (otimizando && !_modoReinicio) || livre;
+        BotaoReiniciar.SetResourceReference(ContentControl.ContentProperty, otimizando && _modoReinicio ? "t.parar" : "t.reinicializar");
+        BotaoReiniciar.IsEnabled = (otimizando && _modoReinicio) || livre;
         Progresso.Visibility = ocupado ? Visibility.Visible : Visibility.Hidden;
         Progresso.IsIndeterminate = ocupado;
         BotaoCopiar.IsEnabled = BotaoRestaurar.IsEnabled = !ocupado && _arvoreAlterada;
@@ -561,7 +632,7 @@ public partial class MainWindow : Window
         var classe = string.IsNullOrEmpty(asc) || asc == "None" ? (string?)r["classe"] : asc;
         TextoClasse.Text = T("classeNivel", classe, r["nivel"]);
         TextoSkill.Text = T("skillPrincipal", (string?)r["skill"] ?? "—");
-        TextoPontos.Text = T("pontosArvore", r["pontosUsados"], r["pontosMaximos"], r["versaoArvore"]);
+        TextoPontos.Text = T("pontosArvore", r["pontosUsados"], r["pontosMaximos"], ((string?)r["versaoArvore"])?.Replace('_', '.'));
         var itens = (r["itens"] as JsonArray ?? []).Count;
         var joias = (r["joias"] as JsonArray ?? []).Count;
         TextoNomeBuild.ToolTip = T("itensJoias", itens, joias);
@@ -735,7 +806,14 @@ public partial class MainWindow : Window
         return double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : padrao;
     }
 
-    private async void Otimizar_Click(object sender, RoutedEventArgs e)
+    private bool _modoReinicio;
+
+    private async void Otimizar_Click(object sender, RoutedEventArgs e) => await BuscarAsync(reiniciar: false);
+
+    private async void Reinicializar_Click(object sender, RoutedEventArgs e) => await BuscarAsync(reiniciar: true);
+
+    // Trocas a partir da árvore atual ou, na reinicialização, a árvore montada de novo a partir da classe
+    private async Task BuscarAsync(bool reiniciar)
     {
         if (_otimizando)
         {
@@ -744,6 +822,7 @@ public partial class MainWindow : Window
             return;
         }
         if (_ocupado || _xmlOriginal is null) return;
+        _modoReinicio = reiniciar;
         Ocupado(true, otimizando: true);
         _trocas.Clear();
         _eventosTroca.Clear();
@@ -759,8 +838,8 @@ public partial class MainWindow : Window
                 await _motor.EnviarAsync("carregar_xml", new JsonObject { ["xml"] = _xmlOriginal, ["nome"] = _nomeBuild });
                 _arvoreAlterada = false;
             }
-            Status(T("stProcurando"));
-            MensagemArvore("msgProcurando");
+            Status(T(reiniciar ? "stReiniciando" : "stProcurando"));
+            MensagemArvore(reiniciar ? "msgReiniciando" : "msgProcurando");
             var args = new JsonObject
             {
                 ["objetivo"] = _objetivo,
@@ -775,9 +854,16 @@ public partial class MainWindow : Window
                 ["travados"] = new JsonArray(_protegidos.Select(i => (JsonNode)i).ToArray()),
                 ["protegerCondicoes"] = ChkProtegerCondicoes.IsChecked == true,
             };
-            var r = await _motor.EnviarAsync("otimizar", args);
+            var r = await _motor.EnviarAsync(reiniciar ? "reinicializar" : "otimizar", args);
             if ((r!["travadosAuto"] as JsonArray)?.Count is > 0 and var nAuto) Registrar(T("travadosAuto", nAuto));
             _arvoreAlterada = ((r!["trocas"] as JsonArray)?.Count ?? 0) > 0;
+            // Reinicialização desfeita no fim (pior ou fora das regras): a árvore refeita mostrada ao vivo sai da lista
+            if (!_arvoreAlterada && _trocas.Count > 0)
+            {
+                _trocas.Clear();
+                _eventosTroca.Clear();
+                ReiniciarPassos();
+            }
             _calculosSujos = true;
             await RecarregarArvoreAsync(enquadrar: false);
             Ocupado(false);
@@ -795,7 +881,19 @@ public partial class MainWindow : Window
             }
             var segundos = ((double?)r["tempoMs"] ?? 0) / 1000;
             var cancelado = (bool?)r["cancelado"] == true;
-            Status(_trocas.Count == 0 ? T("stNenhuma") : T("stPronto", T(cancelado ? "parado" : "pronto"), _trocas.Count, segundos));
+            if (reiniciar)
+            {
+                var refeita = (r["trocas"] as JsonArray)?.FirstOrDefault();
+                if ((string?)r["motivoReinicio"] is { } motivo) Status(T("stReinicioSem", motivo));
+                else if (refeita is null) Status(cancelado ? T("parado") : T("stNenhuma"));
+                else
+                {
+                    Status(T("stReinicioPronto", T(cancelado ? "parado" : "pronto"), segundos, refeita["pontosRemovidos"], refeita["pontosAdicionados"]));
+                    var origem = (string?)r["origem"] == "zero" ? "reinicioDoZero" : ((int?)r["rodadasAceitas"] ?? 0) > 0 ? "reinicioDaAtual" : "reinicioIgualNormal";
+                    Registrar(T(origem));
+                }
+            }
+            else Status(_trocas.Count == 0 ? T("stNenhuma") : T("stPronto", T(cancelado ? "parado" : "pronto"), _trocas.Count, segundos));
             var pontosSobrando = (int?)r["pontosLivresSobrando"] ?? 0;
             if (pontosSobrando > 0)
                 Registrar($"A árvore otimizada deixou {pontosSobrando} ponto(s) sem usar.");
@@ -839,7 +937,7 @@ public partial class MainWindow : Window
                 Progresso.IsIndeterminate = false;
                 Progresso.Maximum = total;
                 Progresso.Value = feitos;
-                TextoProgresso.Text = T("stProgresso", e["iteracao"], e["fase"], feitos, total);
+                TextoProgresso.Text = _modoReinicio ? T("stProgressoReinicio", e["fase"], feitos, total) : T("stProgresso", e["iteracao"], e["fase"], feitos, total);
                 break;
             case "troca":
                 var t = e["troca"]!;
@@ -848,7 +946,10 @@ public partial class MainWindow : Window
                 var passo = PassoDaTroca(numero, t);
                 _trocas.Add(passo.Troca!);
                 _passos.Add(passo);
-                Registrar($"Troca {numero}: {passo.Troca!.Resumo}");
+                Registrar((bool?)t["reinicio"] == true ? $"{T("arvoreRefeita")}: {passo.Troca!.Resumo}" : $"Troca {numero}: {passo.Troca!.Resumo}");
+                break;
+            case "reinicio_desfeito":
+                Registrar(T("stReinicioSem", e["motivo"]));
                 break;
             case "recusada":
                 Registrar($"Troca desfeita: o PoB passou a avisar \"{e["motivo"]}\".");
@@ -860,8 +961,9 @@ public partial class MainWindow : Window
     {
         var troca = CriarTroca(numero, t);
         var primeira = troca.Variacoes.FirstOrDefault();
+        var sub = (bool?)t["reinicio"] == true ? T("arvoreRefeita") + " · " + troca.Pontos : troca.Pontos;
         return new PassoVM(numero, numero.ToString(), primeira?.Texto ?? T("troca"), primeira?.Cor ?? Brushes.White,
-            troca.Pontos, troca, t["depois"], t["painel"] as JsonArray, AlertaDaTroca(troca, t));
+            sub, troca, t["depois"], t["painel"] as JsonArray, AlertaDaTroca(troca, t));
     }
 
     // Marca trocas que merecem atenção: perda grande em alguma stat ou nodo que depende de uma opção desligada
@@ -1019,7 +1121,8 @@ public partial class MainWindow : Window
     private void AtualizarPainelPasso(PassoVM p)
     {
         var total = _passos.Count(x => x.Troca is not null);
-        PainelPasso.Visibility = Visibility.Visible;
+        // Árvore original sem trocas: o cartão só repetiria o que a barra de cima e a lista já dizem
+        PainelPasso.Visibility = p.EhOriginal && total == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (p.Troca is { } t)
         {
             TextoPassoTitulo.Text = T("passoDeN", t.Numero, total);

@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
@@ -83,7 +83,8 @@ var leitor = new Thread(() =>
     while ((linha = Console.ReadLine()) is not null)
     {
         if (string.IsNullOrWhiteSpace(linha)) continue;
-        if (linha.Contains("\"cancelar\"")) { Host.FlagCancelar = true; continue; }
+        // Só o comando de cancelar; um texto "cancelar" dentro de outro comando (nome de build) não conta
+        if (linha.StartsWith("{\"cmd\":\"cancelar\"", StringComparison.Ordinal)) { Host.FlagCancelar = true; continue; }
         fila.Add(linha);
     }
     fila.CompleteAdding();

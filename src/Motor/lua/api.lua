@@ -158,6 +158,11 @@ function comandos.otimizar(args)
 	return otimizador.otimizar(buildAtual(), args, avancarQuadros)
 end
 
+-- Reinicialização otimizada: a árvore é montada de novo a partir da classe, com os itens e joias da build
+function comandos.reinicializar(args)
+	return otimizador.reinicializar(buildAtual(), args, avancarQuadros)
+end
+
 function comandos.arvore()
 	return otimizador.arvore(buildAtual())
 end

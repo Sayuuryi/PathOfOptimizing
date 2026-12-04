@@ -150,7 +150,7 @@ local function iconeDoNodo(node, build)
 	return #camadas > 0 and camadas or nil
 end
 
-local function descreverNodo(node, build)
+local function descreverNodo(node, build, clusters)
 	local d = {
 		id = node.id,
 		nome = node.dn or node.name or ("Nodo " .. tostring(node.id)),
@@ -159,7 +159,7 @@ local function descreverNodo(node, build)
 		icone = iconeDoNodo(node, build),
 		condicoes = painel.condicoesDoNodo(node, build),
 		naoCalcula = painel.naoCalculadas(node),
-		cluster = node.id >= 65536 and mapaClusters(build)[node.id] or nil,
+		cluster = node.id >= 65536 and (clusters or mapaClusters(build))[node.id] or nil,
 	}
 	if node.type == "Socket" then
 		d.joia = joiaDoSoquete(build, node)
@@ -404,11 +404,14 @@ local function candidatosAdicao(build, opcoes, maxDist)
 	local concedidos = build.calcsTab.mainEnv.grantedPassives or { }
 	local lista = { }
 	for _, node in pairs(spec.nodes) do
+		-- Nodo no raio de Thread of Hope/Intuitive Leap: o AllocNode do PoB aloca só ele, sem o caminho
+		local salto = node.intuitiveLeapLikesAffecting and #node.intuitiveLeapLikesAffecting > 0
+		local dist = salto and 1 or node.pathDist
 		if not node.alloc and node.path and nodoNormal(node) and node.modKey ~= "" and not concedidos[node.id]
-			and node.pathDist and node.pathDist >= 1 and node.pathDist <= maxDist
+			and dist and dist >= 1 and dist <= maxDist
 			and (node.type == "Normal" or node.type == "Notable" or (node.type == "Keystone" and opcoes.mexerKeystones)) then
 			local caminho, conjunto, valido = { }, { }, true
-			for _, p in ipairs(node.path) do
+			for _, p in ipairs(salto and { node } or node.path) do
 				if p.ascendancyName then
 					valido = false
 					break
@@ -440,13 +443,6 @@ local function caminhoContinuaLigado(candidato, removidos)
 	return false
 end
 
-local function unir(a, b)
-	local r = { }
-	for k in pairs(a or { }) do r[k] = true end
-	for k in pairs(b or { }) do r[k] = true end
-	return r
-end
-
 -- O que cada nodo dá à build, sozinho: com e sem ele, pelo cálculo do PoB (entra = ganho, sai = o que se perde)
 local function contribuicao(sem, com)
 	local r = { }
@@ -459,15 +455,20 @@ local function contribuicao(sem, com)
 	return r
 end
 
-local function listaDescritiva(conjunto, build, entra)
+-- presentes: nodos que entraram e já estão alocados na árvore atual (o ganho é a build com ele menos sem ele)
+local function listaDescritiva(conjunto, build, entra, presentes)
 	local r = { }
 	local calcFunc = build.calcsTab:GetMiscCalculator()
 	local base = estatisticas(calcFunc({ }))
+	local clusters = mapaClusters(build)
 	for node in pairs(conjunto) do
-		local d = descreverNodo(node, build)
-		local outra = estatisticas(calcFunc(entra and { addNodes = { [node] = true } } or { removeNodes = { [node] = true } }))
-		-- Entra: o que ele acrescenta; sai: o que se perde sem ele (sai negativo, em vermelho)
-		d.impacto = contribuicao(base, outra)
+		local d = descreverNodo(node, build, clusters)
+		if presentes then
+			d.impacto = contribuicao(estatisticas(calcFunc({ removeNodes = { [node] = true } })), base)
+		else
+			-- Entra: o que ele acrescenta; sai: o que se perde sem ele (sai negativo, em vermelho)
+			d.impacto = contribuicao(base, estatisticas(calcFunc(entra and { addNodes = { [node] = true } } or { removeNodes = { [node] = true } })))
+		end
 		d.valeZero = #d.impacto == 0 or nil
 		t_insert(r, d)
 	end
@@ -744,7 +745,7 @@ local function pontosDoNivel(nivel, extra)
 end
 M.pontosDoNivel = pontosDoNivel
 
-local function otimizarComNivelFixo(build, args, avancarQuadros)
+local function lerOpcoes(args)
 	local opcoes = {
 		objetivo = args.objetivo or "dps",
 		pesoDefesa = tonumber(args.pesoDefesa),
@@ -760,66 +761,70 @@ local function otimizarComNivelFixo(build, args, avancarQuadros)
 		diagnostico = args.diagnostico and { } or nil,
 	}
 	opcoes.metrica = METRICAS[opcoes.objetivo]
-	local maxTrocas = tonumber(args.maxTrocas) or 20
-	local travados = { }
+	return opcoes
+end
+
+-- Nodos protegidos pelo usuário e, com protegerCondicoes, os que o PoB vê valendo zero:
+-- efeito que depende de uma opção desligada (Fortify, Leech...) ou só efeitos que o PoB não calcula
+local function lerTravados(build, args)
+	local travados, travadosAuto = { }, { }
 	for _, id in ipairs(args.travados or { }) do
 		travados[tonumber(id)] = true
 	end
-	-- Nodos cujo efeito depende de uma opção desligada (Fortify, Leech...) não saem: o PoB os vê valendo zero
-	-- e nodos que só têm efeitos que o PoB não calcula (ele os vê valendo zero e a troca pareceria de graça)
-	local travadosAuto = { }
-	if args.protegerCondicoes then
-		local calcFunc = build.calcsTab:GetMiscCalculator()
-		local base
-		for id, node in pairs(build.spec.allocNodes) do
-			if not travados[id] and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
-				local proteger = false
-				for _, c in ipairs(painel.condicoesDoNodo(node, build) or { }) do
-					if not c.ativa then
-						proteger = true
-						break
-					end
+	if not args.protegerCondicoes then
+		return travados, travadosAuto
+	end
+	local calcFunc = build.calcsTab:GetMiscCalculator()
+	local base
+	for id, node in pairs(build.spec.allocNodes) do
+		if not travados[id] and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+			local proteger = false
+			for _, c in ipairs(painel.condicoesDoNodo(node, build) or { }) do
+				if not c.ativa then
+					proteger = true
+					break
 				end
-				if not proteger and painel.naoCalculadas(node) then
-					base = base or estatisticas(calcFunc({ }))
-					proteger = #contribuicao(estatisticas(calcFunc({ removeNodes = { [node] = true } })), base) == 0
-				end
-				if proteger then
-					travados[id] = true
-					t_insert(travadosAuto, id)
-				end
+			end
+			if not proteger and painel.naoCalculadas(node) then
+				base = base or estatisticas(calcFunc({ }))
+				proteger = #contribuicao(estatisticas(calcFunc({ removeNodes = { [node] = true } })), base) == 0
+			end
+			if proteger then
+				travados[id] = true
+				t_insert(travadosAuto, id)
 			end
 		end
 	end
+	return travados, travadosAuto
+end
 
-	local pontuar = criarPontuacao(opcoes.objetivo, opcoes.pesoDefesa)
+-- Tudo que as duas buscas usam: regras, pontuação e o estado inicial da build
+local function prepararContexto(build, args)
+	local ctx = { opcoes = lerOpcoes(args) }
+	ctx.travados, ctx.travadosAuto = lerTravados(build, args)
+	ctx.pontuar = criarPontuacao(ctx.opcoes.objetivo, ctx.opcoes.pesoDefesa)
 	local _, saidaInicial = build.calcsTab:GetMiscCalculator()
-	local statsAntes = estatisticas(build.calcsTab.mainOutput)
-	local alocadosAntes = M.idsAlocados(build.spec)
+	ctx.statsAntes = estatisticas(build.calcsTab.mainOutput)
+	ctx.alocadosAntes = M.idsAlocados(build.spec)
 	-- Limites sempre em relação à build original, mesmo otimizando de novo
-	local referencia = type(args.saidaReferencia) == "table" and args.saidaReferencia or build.__saidaOriginal or saidaInicial
-	opcoes.protegidas = criarProtegidas(referencia, opcoes)
-	opcoes.tabu = { }
-	local verificar = criarVerificacao(referencia, opcoes)
-	local avisosIniciais = avisosDoPob(build)
-	local pontuacaoInicial = pontuar(saidaInicial)
+	ctx.referencia = type(args.saidaReferencia) == "table" and args.saidaReferencia or build.__saidaOriginal or saidaInicial
+	ctx.opcoes.protegidas = criarProtegidas(ctx.referencia, ctx.opcoes)
+	ctx.opcoes.tabu = { }
+	ctx.verificar = criarVerificacao(ctx.referencia, ctx.opcoes)
+	ctx.avisosIniciais = avisosDoPob(build)
+	ctx.pontuacaoInicial = ctx.pontuar(saidaInicial)
+	ctx.inicio = GetTime()
+	return ctx
+end
 
-	local usados = build.spec:CountAllocNodes()
-	local extra = build.calcsTab.mainOutput.ExtraPoints or 0
-	local pontosLivres = 0
-	if args.usarPontosLivres then
-		pontosLivres = m_max(0, pontosDoNivel(build.characterLevel, extra) - usados)
-	end
-
-	local trocas = { }
-	-- Estado da árvore antes de cada troca e depois da última: o guia do app desenha cada passo
-	build.__passos = { build.spec:CreateUndoState() }
-	local inicio = GetTime()
-	local foiCancelado = false
+-- Aplica a melhor troca, repete até maxTrocas ou nada melhorar; as trocas entram em trocas e em build.__passos
+-- Sem a lista trocas, só aplica (fases internas da reinicialização)
+local function buscarTrocas(build, ctx, trocas, pontosLivres, maxTrocas, avancarQuadros)
+	local opcoes, travados, pontuar, verificar = ctx.opcoes, ctx.travados, ctx.pontuar, ctx.verificar
 	local memoria = { }
-	local recusadas = 0
+	local recusadas, feitas = 0, 0
 	for iteracao = 1, maxTrocas + 15 do
-		if #trocas >= maxTrocas then
+		if feitas >= maxTrocas then
 			break
 		end
 		local ok, troca, usouMemoria = pcall(melhorTroca, build, opcoes, travados, pontuar, verificar, pontosLivres, iteracao, memoria)
@@ -830,8 +835,7 @@ local function otimizarComNivelFixo(build, args, avancarQuadros)
 		end
 		if not ok then
 			if type(troca) == "table" and troca.cancelado then
-				foiCancelado = true
-				break
+				return true, pontosLivres
 			end
 			error(troca, 0)
 		end
@@ -841,27 +845,33 @@ local function otimizarComNivelFixo(build, args, avancarQuadros)
 		local antes = estatisticas(build.calcsTab.mainOutput)
 		local estadoAntes = build.spec:CreateUndoState()
 		local registro = {
-			remover = troca.rem and listaDescritiva(troca.rem.nodos, build, false) or { },
-			adicionar = listaDescritiva(troca.add.conjunto, build, true),
+			remover = trocas and troca.rem and listaDescritiva(troca.rem.nodos, build, false) or { },
+			adicionar = trocas and listaDescritiva(troca.add.conjunto, build, true) or { },
 			pontosRemovidos = troca.rem and troca.rem.pontos or 0,
 			pontosAdicionados = troca.add.pontos,
 		}
 		aplicarNaArvore(build, troca, avancarQuadros)
 		-- Rede de segurança: aviso novo no painel do PoB (ex.: skill sem mana) desfaz a troca
-		local novo = avisoNovo(avisosIniciais, avisosDoPob(build))
+		local novo = avisoNovo(ctx.avisosIniciais, avisosDoPob(build))
 		if novo then
 			build.spec:RestoreUndoState(estadoAntes)
 			build.buildFlag = true
 			avancarQuadros()
 			opcoes.tabu[(troca.rem and troca.rem.raiz.id or "-") .. "|" .. troca.add.nodo.id] = true
 			recusadas = recusadas + 1
-			evento({ tipo = "recusada", iteracao = iteracao, motivo = novo })
+			if trocas then
+				evento({ tipo = "recusada", iteracao = iteracao, motivo = novo })
+			end
 			if recusadas > 15 then
 				break
 			end
 			goto proxima
 		end
 		pontosLivres = pontosLivres + registro.pontosRemovidos - registro.pontosAdicionados
+		feitas = feitas + 1
+		if not trocas then
+			goto proxima
+		end
 		registro.antes = antes
 		registro.depois = estatisticas(build.calcsTab.mainOutput)
 		registro.painel = painel.stats(build)
@@ -871,23 +881,606 @@ local function otimizarComNivelFixo(build, args, avancarQuadros)
 		evento({ tipo = "troca", iteracao = #trocas, troca = registro })
 		::proxima::
 	end
+	return false, pontosLivres
+end
 
-	local statsDepois = estatisticas(build.calcsTab.mainOutput)
+local function resultadoDaBusca(build, ctx, trocas, foiCancelado, pontosLivres)
 	return {
-		objetivo = opcoes.objetivo,
+		objetivo = ctx.opcoes.objetivo,
 		cancelado = foiCancelado,
-		tempoMs = GetTime() - inicio,
-		antes = statsAntes,
-		depois = statsDepois,
-		ganhoPontuacao = pontuar(build.calcsTab.mainOutput) - pontuacaoInicial,
+		tempoMs = GetTime() - ctx.inicio,
+		antes = ctx.statsAntes,
+		depois = estatisticas(build.calcsTab.mainOutput),
+		ganhoPontuacao = ctx.pontuar(build.calcsTab.mainOutput) - ctx.pontuacaoInicial,
 		trocas = trocas,
-		alocadosAntes = alocadosAntes,
+		alocadosAntes = ctx.alocadosAntes,
 		alocadosDepois = M.idsAlocados(build.spec),
-		travadosAuto = travadosAuto,
+		travadosAuto = ctx.travadosAuto,
 		painelDepois = painel.stats(build),
 		pontosLivresSobrando = pontosLivres,
-		diagnostico = opcoes.diagnostico,
+		diagnostico = ctx.opcoes.diagnostico,
 	}
+end
+
+local function otimizarComNivelFixo(build, args, avancarQuadros)
+	local ctx = prepararContexto(build, args)
+	local pontosLivres = 0
+	if args.usarPontosLivres then
+		local extra = build.calcsTab.mainOutput.ExtraPoints or 0
+		pontosLivres = m_max(0, pontosDoNivel(build.characterLevel, extra) - build.spec:CountAllocNodes())
+	end
+	local trocas = { }
+	-- Estado da árvore antes de cada troca e depois da última: o guia do app desenha cada passo
+	build.__passos = { build.spec:CreateUndoState() }
+	local foiCancelado
+	foiCancelado, pontosLivres = buscarTrocas(build, ctx, trocas, pontosLivres, tonumber(args.maxTrocas) or 20, avancarQuadros)
+	return resultadoDaBusca(build, ctx, trocas, foiCancelado, pontosLivres)
+end
+
+-- Pontuação da montagem do zero: as regras viram desconto, para a árvore ir atrás do que falta
+-- (resistência, atributo, mana, stats protegidas) antes de gastar pontos só no objetivo
+local function criarPontuacaoComRegras(pontuar, ref, opcoes)
+	local protegidas = opcoes.protegidas or { }
+	local atributosOk = { }
+	for _, a in ipairs(ATRIBUTOS) do
+		atributosOk[a] = numero(ref[a]) >= numero(ref["Req" .. a])
+	end
+	local manaOk = numero(ref.ManaUnreserved) >= numero(ref.ManaCost)
+	local vidaOk = numero(ref.LifeUnreserved) > 0
+	return function(o)
+		local s = pontuar(o)
+		if opcoes.manterResistencias ~= false then
+			for _, e in ipairs(RESISTENCIAS) do
+				local falta = numero(o["Missing" .. e .. "Resist"]) - numero(ref["Missing" .. e .. "Resist"])
+				if falta > 0 then s = s - 0.02 * falta end
+			end
+		end
+		if opcoes.manterAtributos ~= false then
+			for _, a in ipairs(ATRIBUTOS) do
+				local falta = numero(o["Req" .. a]) - numero(o[a])
+				if atributosOk[a] and falta > 0 then s = s - 0.01 * falta end
+			end
+		end
+		for _, p in ipairs(protegidas) do
+			local v = numero(p.valor(o))
+			if v < p.piso then s = s - 6 * (m_log(m_max(p.piso, 1)) - m_log(m_max(v, 1))) end
+		end
+		local livre, custo = numero(o.ManaUnreserved), numero(o.ManaCost)
+		if manaOk and livre < custo then s = s - 0.01 * (custo - livre) end
+		if vidaOk and numero(o.LifeUnreserved) <= 0 then s = s - 5 end
+		return s
+	end
+end
+
+-- Maestria com o efeito que a build original escolheu, sem alocar: o PoB soma todos os efeitos numa maestria livre
+local function maestriaComEfeito(spec, node, efeitoId)
+	local efeito = efeitoId and spec.tree.masteryEffects[efeitoId]
+	if not efeito then
+		return nil
+	end
+	local copia = setmetatable({ sd = copyTable(efeito.sd), allMasteryOptions = false }, { __index = node })
+	spec.tree:ProcessStats(copia)
+	return copia
+end
+
+local function alocarComMaestria(spec, node, selecoes)
+	if node.type == "Mastery" then
+		spec.masterySelections[node.id] = selecoes[node.id]
+	end
+	spec:AllocNode(node)
+end
+
+local function caminhoForaDaAscendencia(caminho)
+	for _, p in ipairs(caminho) do
+		if p.ascendancyName then
+			return false
+		end
+	end
+	return true
+end
+
+-- Liga os nodos que ficam (joias, protegidos, keystones) pelo caminho mais curto, sempre o mais perto primeiro
+local function ligarFixos(spec, fixos, selecoes)
+	local pendentes = { }
+	for _, id in ipairs(fixos) do
+		pendentes[id] = true
+	end
+	while next(pendentes) do
+		local melhor
+		for id in pairs(pendentes) do
+			local n = spec.nodes[id]
+			if n and n.alloc then
+				pendentes[id] = nil
+			elseif n and n.path and caminhoForaDaAscendencia(n.path) and (not melhor or n.pathDist < melhor.pathDist or (n.pathDist == melhor.pathDist and id < melhor.id)) then
+				melhor = n
+			end
+		end
+		if not melhor then
+			break
+		end
+		alocarComMaestria(spec, melhor, selecoes)
+		pendentes[melhor.id] = nil
+	end
+	local faltando = { }
+	for id in pairs(pendentes) do
+		t_insert(faltando, id)
+	end
+	return faltando
+end
+
+-- Gasta os pontos um caminho por vez: entra o que dá mais pontuação por ponto, medido pelo PoB.
+-- Valores antigos servem de estimativa e o melhor é medido de novo antes de entrar; de tempos em tempos as
+-- melhores estimativas são medidas de novo, porque o valor de um nodo muda com a árvore (crítico, multiplicadores)
+local function crescerArvore(build, ctx, orcamento, selecoes, pontuarR, avancarQuadros, fase, alcance)
+	local spec = build.spec
+	local opcoes = ctx.opcoes
+	local usarFull = opcoes.metrica and opcoes.metrica.fullDps or false
+	ctx.memoriaCrescer = ctx.memoriaCrescer or { }
+	local memoria = ctx.memoriaCrescer
+	ctx.geracao = (ctx.geracao or 0) + 1
+	local passo = 0
+	local ultimoAviso = 0
+	local intervalo = m_max(6, math.floor(orcamento * 0.08))
+	local refazerEm = spec:CountAllocNodes() + intervalo
+	while true do
+		local usados = spec:CountAllocNodes()
+		local restante = orcamento - usados
+		if restante <= 0 then
+			break
+		end
+		local refazer = usados >= refazerEm
+		if refazer then
+			ctx.geracao = ctx.geracao + 1
+			refazerEm = usados + intervalo
+		end
+		passo = passo + 1
+		local calcFunc = build.calcsTab:GetMiscCalculator()
+		local base = pontuarR(calcFunc({ }, usarFull))
+		local cands = candidatosAdicao(build, opcoes, m_min(restante, alcance or 10))
+		for id, efeito in pairs(selecoes) do
+			local n = spec.nodes[id]
+			if n and not n.alloc and n.path and n.pathDist <= restante and caminhoForaDaAscendencia(n.path) then
+				local copia = maestriaComEfeito(spec, n, efeito)
+				if copia then
+					local conjunto = { }
+					for _, p in ipairs(n.path) do
+						conjunto[p == n and copia or p] = true
+					end
+					t_insert(cands, { nodo = n, conjunto = conjunto, pontos = #n.path })
+				end
+			end
+		end
+		local medidas, total = 0, #cands
+		local function avaliar(c)
+			c.est = pontuarR(calcFunc({ addNodes = c.conjunto }, usarFull)) - base
+			c.fresco = true
+			memoria[c.chave] = { c.est, ctx.geracao, passo }
+			medidas = medidas + 1
+			ctx.medidas = (ctx.medidas or 0) + 1
+			if GetTime() - ultimoAviso > 150 then
+				ultimoAviso = GetTime()
+				evento({ tipo = "progresso", iteracao = usados, fase = fase .. " (" .. usados .. " de " .. orcamento .. " pontos)", feitos = m_min(medidas, total), total = total })
+				if cancelado() then
+					error({ cancelado = true })
+				end
+			end
+		end
+		if ctx.proibidos then
+			local livres = { }
+			for _, c in ipairs(cands) do
+				local ok = true
+				for n in pairs(c.conjunto) do
+					if ctx.proibidos[n.id] then ok = false break end
+				end
+				if ok then t_insert(livres, c) end
+			end
+			cands = livres
+		end
+		local velhos = { }
+		for _, c in ipairs(cands) do
+			c.chave = chaveConjunto("A", c.conjunto)
+			local m = memoria[c.chave]
+			if not m then
+				avaliar(c)
+			else
+				c.est = m[1]
+				c.fresco = m[2] == ctx.geracao and m[3] == passo
+				if m[2] ~= ctx.geracao then
+					t_insert(velhos, c)
+				end
+			end
+		end
+		-- Medição nova só para as estimativas velhas que ainda podem ganhar
+		if refazer or passo == 1 then
+			t_sort(velhos, function(x, y) return x.est / x.pontos > y.est / y.pontos end)
+			for i = 1, m_min(#velhos, 60) do
+				avaliar(velhos[i])
+			end
+		end
+		local escolhido
+		for _ = 1, 80 do
+			local melhor, mv
+			for _, c in ipairs(cands) do
+				local v = c.est / c.pontos
+				if not melhor or v > mv or (v == mv and c.nodo.id < melhor.nodo.id) then
+					melhor, mv = c, v
+				end
+			end
+			if not melhor or mv <= 1e-6 then
+				break
+			end
+			if melhor.fresco then
+				escolhido = melhor
+				break
+			end
+			avaliar(melhor)
+		end
+		-- Muitas estimativas velhas seguidas: fica o melhor já medido neste passo
+		if not escolhido then
+			local mv = 1e-6
+			for _, c in ipairs(cands) do
+				if c.fresco and c.est / c.pontos > mv then
+					escolhido, mv = c, c.est / c.pontos
+				end
+			end
+		end
+		if not escolhido then
+			break
+		end
+		alocarComMaestria(spec, escolhido.nodo, selecoes)
+		build.buildFlag = true
+		avancarQuadros()
+	end
+end
+
+-- Trocas sem registro, com as regras como desconto na pontuação: podem consertar uma regra quebrada
+local function trocasInternas(build, opcoesR, travados, pontuarR, pontosLivres, maxTrocas, avancarQuadros)
+	local memoria = { }
+	local function livre() end
+	for i = 1, maxTrocas do
+		local ok, troca, usouMemoria = pcall(melhorTroca, build, opcoesR, travados, pontuarR, livre, pontosLivres, i, memoria)
+		if ok and not troca and usouMemoria then
+			memoria = { }
+			ok, troca = pcall(melhorTroca, build, opcoesR, travados, pontuarR, livre, pontosLivres, i, memoria)
+		end
+		if not ok then
+			error(troca, 0)
+		end
+		if not troca then
+			break
+		end
+		aplicarNaArvore(build, troca, avancarQuadros)
+		pontosLivres = pontosLivres + (troca.rem and troca.rem.pontos or 0) - troca.add.pontos
+	end
+end
+
+-- Tira os ramos que menos valem por ponto até liberar a quantidade pedida
+local function podar(build, opcoesR, travados, pontuarR, pontos, avancarQuadros)
+	local spec = build.spec
+	local calcFunc = build.calcsTab:GetMiscCalculator()
+	local base = pontuarR(calcFunc({ }))
+	local grupos = gruposRemoviveis(build, opcoesR, travados)
+	for _, g in ipairs(grupos) do
+		g.perda = (base - pontuarR(calcFunc({ removeNodes = g.nodos }))) / g.pontos
+		if cancelado() then
+			error({ cancelado = true })
+		end
+	end
+	t_sort(grupos, function(x, y)
+		if x.perda ~= y.perda then return x.perda < y.perda end
+		return x.raiz.id < y.raiz.id
+	end)
+	local tirados = 0
+	for _, g in ipairs(grupos) do
+		if tirados >= pontos then
+			break
+		end
+		local inteiro = true
+		for n in pairs(g.nodos) do
+			if not n.alloc then inteiro = false end
+		end
+		if inteiro then
+			local antes = spec:CountAllocNodes()
+			spec:DeallocNode(g.raiz)
+			tirados = tirados + antes - spec:CountAllocNodes()
+		end
+	end
+	build.buildFlag = true
+	avancarQuadros()
+end
+
+-- Trocas de sempre sem registro; parar no meio vale para a reinicialização inteira
+local function trocasSilenciosas(build, ctx, pontosLivres, maxTrocas, avancarQuadros)
+	if buscarTrocas(build, ctx, nil, pontosLivres, maxTrocas, avancarQuadros) then
+		error({ cancelado = true })
+	end
+end
+
+-- Árvore aceita como ponto de partida: respeita as regras e não traz aviso novo do PoB
+local function arvoreValida(build, ctx)
+	local saida = build.calcsTab.mainOutput
+	return not ctx.verificar(saida) and not avisoNovo(ctx.avisosIniciais, avisosDoPob(build))
+end
+
+-- Ramos grandes (uma região da árvore) do que menos vale por ponto ao que mais vale
+local function regioes(build, opcoesR, travados, pontuarR, orcamento)
+	local calcFunc = build.calcsTab:GetMiscCalculator()
+	local base = pontuarR(calcFunc({ }))
+	local op = setmetatable({ maxPontosRamo = m_max(6, math.floor(orcamento * 0.35)) }, { __index = opcoesR })
+	local lista = { }
+	for _, g in ipairs(gruposRemoviveis(build, op, travados)) do
+		if g.pontos >= 5 then
+			g.perda = (base - pontuarR(calcFunc({ removeNodes = g.nodos }))) / g.pontos
+			t_insert(lista, g)
+		end
+		if cancelado() then
+			error({ cancelado = true })
+		end
+	end
+	t_sort(lista, function(x, y)
+		if x.perda ~= y.perda then return x.perda < y.perda end
+		return x.raiz.id < y.raiz.id
+	end)
+	return lista
+end
+
+-- Rodadas que derrubam trechos da árvore e remontam a rota; cada rodada só fica se a árvore continuar válida
+-- e a pontuação melhorar. Rodadas ímpares tiram uma região inteira e proíbem a entrada dela, para a
+-- montagem achar outro caminho até lá (ou gastar os pontos em outro lugar); as pares tiram os ramos que menos valem por ponto
+local function arruinarERefazer(build, ctx, orcamento, selecoes, travadosR, opcoesR, pontuarR, avancarQuadros, limiteMs)
+	local spec = build.spec
+	local function atual()
+		return ctx.pontuar(build.calcsTab.mainOutput)
+	end
+	local melhor = atual()
+	local fracoes = { 0.15, 0.3, 0.2, 0.4 }
+	local tentadas = { }
+	local maxRodadas = 6
+	ctx.diag.rodadas, ctx.diag.aceitas = 0, 0
+	for rodada = 1, maxRodadas do
+		if GetTime() - ctx.inicio > limiteMs then
+			break
+		end
+		local fase = "Refazendo rotas (rodada " .. rodada .. " de " .. maxRodadas .. ")"
+		evento({ tipo = "progresso", iteracao = rodada, fase = fase, feitos = rodada - 1, total = maxRodadas })
+		local estado = spec:CreateUndoState()
+		ctx.proibidos = nil
+		if rodada % 2 == 1 then
+			-- Ramos que se sobrepõem a um já tentado são a mesma região vista de outra raiz
+			local regiao
+			for _, g in ipairs(regioes(build, opcoesR, travadosR, pontuarR, orcamento)) do
+				local repetida = false
+				for n in pairs(g.nodos) do
+					if tentadas[n.id] then repetida = true break end
+				end
+				if not repetida then
+					regiao = g
+					break
+				end
+			end
+			if not regiao then
+				goto proxima
+			end
+			for n in pairs(regiao.nodos) do
+				tentadas[n.id] = true
+			end
+			ctx.proibidos = { [regiao.raiz.id] = true }
+			spec:DeallocNode(regiao.raiz)
+			build.buildFlag = true
+			avancarQuadros()
+		else
+			podar(build, opcoesR, travadosR, pontuarR, m_max(4, math.floor(orcamento * fracoes[(rodada / 2 - 1) % #fracoes + 1])), avancarQuadros)
+		end
+		crescerArvore(build, ctx, orcamento, selecoes, pontuarR, avancarQuadros, fase, 8)
+		ctx.proibidos = nil
+		trocasInternas(build, opcoesR, travadosR, pontuarR, m_max(0, orcamento - spec:CountAllocNodes()), 6, avancarQuadros)
+		if arvoreValida(build, ctx) then
+			trocasSilenciosas(build, ctx, m_max(0, orcamento - spec:CountAllocNodes()), 10, avancarQuadros)
+		end
+		ctx.diag.rodadas = ctx.diag.rodadas + 1
+		if atual() > melhor + 1e-4 and arvoreValida(build, ctx) then
+			melhor = atual()
+			ctx.diag.aceitas = ctx.diag.aceitas + 1
+		else
+			spec:RestoreUndoState(estado)
+			build.buildFlag = true
+			avancarQuadros()
+		end
+		::proxima::
+	end
+	ctx.proibidos = nil
+end
+
+-- Nodos que custam ponto da árvore principal (sem início de classe e ascendência)
+local function contaPonto(node)
+	return node.type ~= "ClassStart" and node.type ~= "AscendClassStart" and not node.ascendancyName
+end
+
+-- A árvore refeita como uma troca só: o que sai (medido na original) e o que entra (medido na nova)
+local function registroDoReinicio(build, antes)
+	local spec, original = build.spec, build.__specOriginal
+	local sai, entra = { }, { }
+	local pr, pa = 0, 0
+	for id, node in pairs(original.allocNodes) do
+		if contaPonto(node) and not spec.allocNodes[id] then
+			sai[node] = true
+			pr = pr + 1
+		end
+	end
+	for id, node in pairs(spec.allocNodes) do
+		if contaPonto(node) and not original.allocNodes[id] then
+			entra[node] = true
+			pa = pa + 1
+		end
+	end
+	if pr == 0 and pa == 0 then
+		return nil
+	end
+	build.spec = original
+	local ok, remover = pcall(listaDescritiva, sai, build, false)
+	build.spec = spec
+	if not ok then
+		error(remover, 0)
+	end
+	return {
+		reinicio = true,
+		remover = remover,
+		adicionar = listaDescritiva(entra, build, true, true),
+		pontosRemovidos = pr,
+		pontosAdicionados = pa,
+		antes = antes,
+		depois = estatisticas(build.calcsTab.mainOutput),
+		painel = painel.stats(build),
+	}
+end
+
+-- Reinicialização otimizada:
+-- 1. a árvore volta à classe e à ascendência; ficam soquetes com joia, nodos protegidos e keystones (se não
+--    puderem mudar), ligados pelo caminho mais curto, e os pontos da build são gastos de novo, do zero;
+-- 2. a melhor entre essa árvore e a atual passa por rodadas que derrubam trechos e remontam a rota;
+-- 3. as trocas de sempre refinam o resultado, com as regras conferidas como no modo normal
+local function reiniciarComNivelFixo(build, args, avancarQuadros)
+	local ctx = prepararContexto(build, args)
+	local opcoes = ctx.opcoes
+	local spec = build.spec
+	local estadoOriginal = spec:CreateUndoState()
+	local usados = spec:CountAllocNodes()
+	local orcamento = usados
+	if args.usarPontosLivres then
+		orcamento = m_max(usados, pontosDoNivel(build.characterLevel, build.calcsTab.mainOutput.ExtraPoints or 0))
+	end
+	build.__passos = { estadoOriginal }
+
+	local base, fixos, selecoes = { }, { }, { }
+	for id, efeito in pairs(spec.masterySelections) do
+		selecoes[id] = efeito
+	end
+	for id, node in pairs(spec.allocNodes) do
+		local joia = spec.jewels[id]
+		if not contaPonto(node) then
+			t_insert(base, id)
+		elseif ctx.travados[id] or (node.type == "Socket" and joia and joia ~= 0) or (node.type == "Keystone" and not opcoes.mexerKeystones) then
+			t_insert(fixos, id)
+		end
+	end
+	t_sort(fixos)
+
+	local function voltar(estado)
+		spec:RestoreUndoState(estado)
+		spec:BuildClusterJewelGraphs()
+		build.buildFlag = true
+		avancarQuadros()
+	end
+	local function semMudanca(motivo, foiCancelado)
+		local r = resultadoDaBusca(build, ctx, { }, foiCancelado or false, 0)
+		r.reinicio = true
+		r.motivoReinicio = motivo
+		r.diagReinicio = ctx.diag
+		return r
+	end
+
+	-- Fixos também ficam nas fases de refino; regras só como desconto, a conferência de verdade é no fim
+	local pontuarR = criarPontuacaoComRegras(ctx.pontuar, ctx.referencia, opcoes)
+	local travadosR = { }
+	for id in pairs(ctx.travados) do travadosR[id] = true end
+	for _, id in ipairs(fixos) do travadosR[id] = true end
+	local opcoesR = setmetatable({ protegidas = { }, tabu = { }, maxPontosRamo = m_max(opcoes.maxPontosRamo, 6), diagnostico = false }, { __index = opcoes })
+	local limiteMs = (tonumber(args.limiteSegundos) or 180) * 1000
+	local pontosLivresDaAtual = orcamento - usados
+	ctx.diag = { }
+
+	local ok, erro = pcall(function()
+		local relogio = GetTime()
+		spec:RestoreUndoState({
+			classId = estadoOriginal.classId,
+			ascendClassId = estadoOriginal.ascendClassId,
+			secondaryAscendClassId = estadoOriginal.secondaryAscendClassId,
+			hashList = base,
+			hashOverrides = copyTable(estadoOriginal.hashOverrides, true),
+			masteryEffects = { },
+			treeVersion = estadoOriginal.treeVersion,
+		})
+		spec:BuildClusterJewelGraphs()
+		local faltando = ligarFixos(spec, fixos, selecoes)
+		build.buildFlag = true
+		avancarQuadros()
+		if #faltando > 0 then
+			error({ motivo = "não foi possível ligar " .. #faltando .. " nodo(s) protegido(s) à árvore" })
+		end
+		if spec:CountAllocNodes() > orcamento then
+			error({ motivo = "as joias e os nodos protegidos já usam mais pontos do que a build tem" })
+		end
+		crescerArvore(build, ctx, orcamento, selecoes, pontuarR, avancarQuadros, "Montando a árvore do zero", 10)
+		trocasInternas(build, opcoesR, travadosR, pontuarR, m_max(0, orcamento - spec:CountAllocNodes()), 30, avancarQuadros)
+		ctx.diag.zeroValida = arvoreValida(build, ctx)
+		if ctx.diag.zeroValida then
+			trocasSilenciosas(build, ctx, m_max(0, orcamento - spec:CountAllocNodes()), 20, avancarQuadros)
+		end
+		ctx.diag.zeroMs = GetTime() - relogio
+		ctx.diag.zero = ctx.pontuar(build.calcsTab.mainOutput) - ctx.pontuacaoInicial
+		local estadoZero = spec:CreateUndoState()
+		-- A árvore atual com as trocas de sempre é a outra candidata; a melhor das duas segue para as rodadas
+		relogio = GetTime()
+		voltar(estadoOriginal)
+		opcoes.tabu = { }
+		trocasSilenciosas(build, ctx, pontosLivresDaAtual, 20, avancarQuadros)
+		ctx.diag.atualMs = GetTime() - relogio
+		ctx.diag.atual = ctx.pontuar(build.calcsTab.mainOutput) - ctx.pontuacaoInicial
+		if ctx.diag.zeroValida and ctx.diag.zero > ctx.diag.atual then
+			voltar(estadoZero)
+			ctx.origem = "zero"
+		else
+			ctx.origem = "atual"
+		end
+		relogio = GetTime()
+		arruinarERefazer(build, ctx, orcamento, selecoes, travadosR, opcoesR, pontuarR, avancarQuadros, limiteMs)
+		ctx.diag.refazerMs = GetTime() - relogio
+		ctx.diag.refeita = ctx.pontuar(build.calcsTab.mainOutput) - ctx.pontuacaoInicial
+		ctx.diag.medidas = ctx.medidas
+	end)
+	if not ok then
+		voltar(estadoOriginal)
+		if type(erro) == "table" and erro.cancelado then
+			return semMudanca(nil, true)
+		end
+		if type(erro) == "table" and erro.motivo then
+			return semMudanca(erro.motivo)
+		end
+		error(erro, 0)
+	end
+
+	-- A árvore nova inteira vira um passo só do guia: no jogo é um respec
+	local trocas = { }
+	local registro = registroDoReinicio(build, ctx.statsAntes)
+	if registro then
+		registro.origem = ctx.origem
+		t_insert(trocas, registro)
+		t_insert(build.__passos, spec:CreateUndoState())
+		registro.numero = 1
+		evento({ tipo = "troca", iteracao = 1, troca = registro })
+	end
+	local pontosLivres = m_max(0, orcamento - spec:CountAllocNodes())
+	local foiCancelado = false
+
+	-- Rede de segurança: a árvore nova só fica se respeita as regras e é melhor que a original
+	local saida = build.calcsTab.mainOutput
+	local motivo = ctx.verificar(saida) or avisoNovo(ctx.avisosIniciais, avisosDoPob(build))
+	if not motivo and #trocas > 0 and ctx.pontuar(saida) - ctx.pontuacaoInicial <= opcoes.ganhoMinimo then
+		motivo = "a árvore montada do zero não ficou melhor que a atual"
+	end
+	ctx.diag.final = ctx.pontuar(saida) - ctx.pontuacaoInicial
+	if motivo then
+		voltar(estadoOriginal)
+		build.__passos = { estadoOriginal }
+		evento({ tipo = "reinicio_desfeito", motivo = motivo })
+		return semMudanca(motivo, foiCancelado)
+	end
+	local r = resultadoDaBusca(build, ctx, trocas, foiCancelado, pontosLivres)
+	r.reinicio = true
+	r.origem = ctx.origem
+	r.rodadasAceitas = ctx.diag.aceitas or 0
+	r.diagReinicio = ctx.diag
+	return r
 end
 
 -- Números de primeiro nível (e DPS dos lacaios), fora do alcance dos próximos cálculos
@@ -906,7 +1499,7 @@ end
 
 -- A árvore fica alterada no fim; para voltar, o app recarrega o XML original
 -- O nível é do personagem: sem isso o modo Auto do PoB baixa o nível quando a árvore gasta menos pontos
-function M.otimizar(build, args, avancarQuadros)
+local function comNivelFixo(build, args, avancarQuadros, busca)
 	-- Cópia da árvore antes das trocas, do mesmo jeito que a aba Compare do PoB copia uma árvore
 	if not build.__specOriginal then
 		local copia = new("PassiveSpec"):PassiveSpec(build, build.spec.treeVersion)
@@ -919,7 +1512,7 @@ function M.otimizar(build, args, avancarQuadros)
 	end
 	local nivel, auto = build.characterLevel, build.characterLevelAutoMode
 	build.characterLevelAutoMode = false
-	local ok, resultado = pcall(otimizarComNivelFixo, build, args, avancarQuadros)
+	local ok, resultado = pcall(busca, build, args, avancarQuadros)
 	build.characterLevel = nivel
 	if auto then
 		local usados = build.spec:CountAllocNodes()
@@ -933,6 +1526,14 @@ function M.otimizar(build, args, avancarQuadros)
 	resultado.nivel = nivel
 	resultado.nivelFixoManual = auto and not build.characterLevelAutoMode
 	return resultado
+end
+
+function M.otimizar(build, args, avancarQuadros)
+	return comNivelFixo(build, args, avancarQuadros, otimizarComNivelFixo)
+end
+
+function M.reinicializar(build, args, avancarQuadros)
+	return comNivelFixo(build, args, avancarQuadros, reiniciarComNivelFixo)
 end
 
 -- Posição e texto dos nodos, para a dica do mouse e o enquadramento; o desenho vem do PoB (desenho.lua)
@@ -949,14 +1550,7 @@ function M.arvore(build)
 			fora[dep] = true
 		end
 		fora[node] = true
-		local sem = estatisticas(calcFunc({ removeNodes = fora }))
-		local r = { }
-		for k, a in pairs(base) do
-			local d = sem[k]
-			if type(a) == "number" and type(d) == "number" and math.abs(a - d) > math.max(math.abs(a) * 0.0005, 0.05) then
-				t_insert(r, { k = k, a = d, d = a })
-			end
-		end
+		local r = contribuicao(estatisticas(calcFunc({ removeNodes = fora })), base)
 		return #r > 0 and r or nil
 	end
 	for id, node in pairs(spec.nodes) do
