@@ -1798,8 +1798,12 @@ function M.arvore(build)
 		local r = contribuicao(estatisticas(calcFunc({ removeNodes = fora })), base)
 		return #r > 0 and r or nil
 	end
+	-- Como o PassiveTreeView: todo nodo desenhado tem dica, inclusive a Bloodline e as ascendências de outras classes
+	local principal = spec.curAscendClassBaseName or spec.curAscendClassName
+	local secundaria = spec.curSecondaryAscendClass and spec.curSecondaryAscendClass.id
 	for id, node in pairs(spec.nodes) do
-		if node.x and node.y and not node.isProxy and (not node.ascendancyName or node.ascendancyName == spec.curAscendClassName) then
+		if node.x and node.y and not node.isProxy and not (node.group and node.group.isProxy) then
+			local asc = node.ascendancyName
 			t_insert(nodos, {
 				id = id,
 				x = math.floor(node.x),
@@ -1808,7 +1812,10 @@ function M.arvore(build)
 				n = node.dn or node.name,
 				sd = node.sd,
 				a = node.alloc or nil,
-				asc = node.ascendancyName and true or nil,
+				asc = asc and true or nil,
+				-- Ascendência que a build não usa: só a dica, sem comparação nem clique
+				outra = asc and asc ~= principal and asc ~= spec.curAscendClassName and asc ~= secundaria or nil,
+				r = node.rsq and math.floor(math.sqrt(node.rsq)) or nil,
 				j = node.type == "Socket" and joiaDoSoquete(build, node) or nil,
 				c = painel.condicoesDoNodo(node, build),
 				nc = painel.naoCalculadas(node),

@@ -219,6 +219,42 @@ local function tiposDeDano(build)
 	return { acerto = tipos, total = total, dot = dot }
 end
 
+-- Ícone do slot como o ItemsTab do PoB (Assets/icon_*.png): o tipo do item equipado decide escudo, arco, aljava
+local iconesTipo = { Weapon = "icon_weapon", Bow = "icon_bow", Quiver = "icon_quiver", Shield = "icon_shield", Helmet = "icon_helmet",
+	["Body Armour"] = "icon_body_armour", Gloves = "icon_gloves", Boots = "icon_boots", Amulet = "icon_amulet", Ring = "icon_ring",
+	Belt = "icon_belt", Flask = "icon_flask", Tincture = "icon_flask", Jewel = "icon_jewel" }
+
+local function iconeDoSlot(build, slot)
+	if not slot or slot == "" then
+		return nil
+	end
+	local s = build.itemsTab.slots[slot]
+	local item = s and build.itemsTab.items[s.selItemId or 0]
+	local arquivo
+	if item and item.base then
+		local tipo = item.base.type
+		if tipo ~= "Shield" and tipo ~= "Quiver" and tipo ~= "Bow" and (item.base.weapon or tipo:find("Weapon") or tipo:find("Sword") or tipo:find("Axe")
+			or tipo:find("Mace") or tipo:find("Staff") or tipo:find("Wand") or tipo:find("Dagger") or tipo:find("Claw") or tipo:find("Sceptre")) then
+			tipo = "Weapon"
+		end
+		arquivo = iconesTipo[tipo]
+	end
+	if not arquivo then
+		local base = slot:gsub(" Swap", ""):gsub(" %d$", "")
+		arquivo = iconesTipo[base] or (slot:find("^Weapon") and "icon_weapon")
+	end
+	if arquivo and slot:find("^Weapon 2") and arquivo == "icon_weapon" then
+		arquivo = "icon_weapon_2"
+	end
+	if arquivo == "icon_ring" then
+		arquivo = slot == "Ring 2" and "icon_ring_right" or "icon_ring_left"
+	end
+	if arquivo and slot:find("Swap") and (arquivo == "icon_weapon" or arquivo == "icon_weapon_2" or arquivo == "icon_shield") then
+		arquivo = arquivo .. "_swap"
+	end
+	return arquivo and (POB_DIR .. "/Assets/" .. arquivo .. ".png") or nil
+end
+
 function M.gemas(build)
 	local tab = build.skillsTab
 	local r = { conjuntos = { }, conjunto = tab.activeSkillSetId, principal = build.mainSocketGroup, grupos = { } }
@@ -237,9 +273,30 @@ function M.gemas(build)
 			skills = { },
 			skill = grupo.mainActiveSkill or 1,
 			gemas = { },
+			icone = iconeDoSlot(build, grupo.slot),
+			-- Partes e estágios de cada skill do grupo (o PoB guarda na gema: vale para o Full DPS e para quando ela for a principal)
+			detalhes = { },
 		}
-		for _, s in ipairs(grupo.displaySkillList or { }) do
+		for k, s in ipairs(grupo.displaySkillList or { }) do
 			t_insert(g.skills, s.activeEffect.grantedEffect.name)
+			local ef = s.activeEffect
+			local d = { skill = k, nome = ef.grantedEffect.name }
+			if ef.grantedEffect.parts and #ef.grantedEffect.parts > 1 then
+				d.partes = { }
+				for _, p in ipairs(ef.grantedEffect.parts) do
+					t_insert(d.partes, p.name)
+				end
+				d.parte = ef.srcInstance.skillPart or 1
+				local ps = ef.grantedEffect.parts[d.parte]
+				if ps and ps.stages then
+					d.estagios = ef.srcInstance.skillStageCount or (s.skillData and s.skillData.stagesMax) or ps.stagesMin or 1
+				end
+			elseif s.skillFlags and s.skillFlags.multiStage then
+				d.estagios = ef.srcInstance.skillStageCount or (s.skillData and (s.skillData.stagesMax or s.skillData.stagesMin)) or 1
+			end
+			if d.partes or d.estagios then
+				t_insert(g.detalhes, d)
+			end
 		end
 		local principal = grupo.displaySkillList and grupo.displaySkillList[g.skill]
 		local efeito = principal and principal.activeEffect
@@ -296,6 +353,7 @@ function M.gemas(build)
 				ativa = gema.enabled ~= false,
 				suporte = efeitoGema and efeitoGema.support or false,
 				erro = gema.errMsg,
+				count = gema.count or 1,
 			})
 		end
 		t_insert(r.grupos, g)
@@ -327,7 +385,38 @@ function M.definirGrupo(build, indice, ativo, fullDps)
 end
 
 -- Nível e qualidade passam pela mesma validação do PoB (o nível volta ao limite da gema)
-function M.definirGema(build, indice, posicao, nivel, qualidade, ativa)
+-- Dica completa da gema, a mesma do PoB (GemTooltip): dano, custo, requisitos, stats do nível
+function M.dicaGema(build, indice, posicao)
+	local grupo = grupoDoIndice(build, indice)
+	local gema = grupo.gemList[tonumber(posicao)]
+	if not gema then
+		return { }
+	end
+	local gemTooltip = package.loaded["Classes.GemTooltip"] or require("Classes.GemTooltip")
+	return dicaDoPob(function(dica)
+		gemTooltip.AddGemTooltip(dica, build, gema)
+	end)
+end
+
+-- Parte e estágios de uma skill de qualquer grupo (srcInstance da gema, como o seletor da barra do PoB)
+function M.parteSkill(build, indice, skill, parte, estagios)
+	local grupo = grupoDoIndice(build, indice)
+	local s = grupo.displaySkillList and grupo.displaySkillList[tonumber(skill) or 1]
+	if not s then
+		error("Skill desconhecida", 0)
+	end
+	local inst = s.activeEffect.srcInstance
+	if parte ~= nil then
+		inst.skillPart = tonumber(parte)
+	end
+	if estagios ~= nil then
+		inst.skillStageCount = tonumber(estagios)
+	end
+	build.modFlag = true
+	build.buildFlag = true
+end
+
+function M.definirGema(build, indice, posicao, nivel, qualidade, ativa, count)
 	local grupo = grupoDoIndice(build, indice)
 	if grupo.source then
 		error("Gemas que vêm de um item não podem ser mudadas aqui", 0)
@@ -344,6 +433,9 @@ function M.definirGema(build, indice, posicao, nivel, qualidade, ativa)
 	end
 	if ativa ~= nil then
 		gema.enabled = ativa and true or false
+	end
+	if count ~= nil then
+		gema.count = math.max(1, math.floor(tonumber(count) or 1))
 	end
 	build.skillsTab:ProcessSocketGroup(grupo)
 	build.buildFlag = true

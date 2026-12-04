@@ -20,6 +20,10 @@ public sealed partial class ArvoreView : FrameworkElement
         public string Nome = "";
         public string[] Texto = [];
         public bool Asc;
+        // Ascendência que a build não usa (o PoB mostra a dica, mas não dá para alocar)
+        public bool Outra;
+        // Raio de clique do PoB (rsq do nodo); 0 = pelo tipo
+        public double R;
         public bool Alocado;
         // Joia do soquete e condições da configuração; viram linhas da dica só quando o mouse passa
         public JoiaVM? Joia;
@@ -169,6 +173,8 @@ public sealed partial class ArvoreView : FrameworkElement
                 Tipo = (string?)n["t"] ?? "Normal",
                 Nome = (string?)n["n"] ?? "",
                 Asc = (bool?)n["asc"] ?? false,
+                Outra = (bool?)n["outra"] ?? false,
+                R = (double?)n["r"] ?? 0,
                 Alocado = (bool?)n["a"] == true,
                 Texto = n["sd"] is JsonArray sd ? sd.Select(s => ((string?)s ?? "").Trim()).Where(s => s.Length > 0).ToArray() : [],
                 Joia = JoiaVM.De(n["j"]),
@@ -774,7 +780,7 @@ public sealed partial class ArvoreView : FrameworkElement
     }
 
     // Raio de acerto do mouse, no tamanho das molduras do PoB
-    private static double Raio(Nodo n) => n.Tipo switch
+    private static double Raio(Nodo n) => n.R > 0 ? n.R : n.Tipo switch
     {
         "Keystone" => 110,
         "Notable" or "Socket" => 77,
@@ -848,6 +854,7 @@ public sealed partial class ArvoreView : FrameworkElement
         var r = new List<FormattedText> { Formatar(n.Nome, 14, CorTitulo, ppd) };
         if (!n.Asc && n.Tipo is not ("ClassStart" or "AscendClassStart"))
             r.Add(Formatar(Textos.T(travado ? "travadoSim" : "travadoDica"), 11, travado ? CorTitulo : CorAviso, ppd));
+        if (n.Outra) r.Add(Formatar(Textos.T("outraAscendencia"), 11, CorAviso, ppd));
         r.AddRange(n.Texto.Select(t => Formatar(t, 12, CorTexto, ppd)));
         if (n.Cluster is { } cl) r.Add(Formatar(Textos.T("deCluster", cl), 12, CorAviso, ppd));
         if (n.Joia is { } j)
@@ -917,7 +924,7 @@ public sealed partial class ArvoreView : FrameworkElement
         var inicio = _arrasteInicio;
         _arrasteInicio = null;
         ReleaseMouseCapture();
-        if (inicio is { } i && (e.GetPosition(this) - i).Length < 4 && _sobMouse is { } n && n.Tipo is not ("ClassStart" or "AscendClassStart"))
+        if (inicio is { } i && (e.GetPosition(this) - i).Length < 4 && _sobMouse is { } n && n.Tipo is not ("ClassStart" or "AscendClassStart") && !n.Outra)
             NodoClicado?.Invoke(n.Id);
     }
 
@@ -958,7 +965,7 @@ public sealed partial class ArvoreView : FrameworkElement
             else
             {
                 RefazerDica();
-                if (achado.Tipo is not ("ClassStart" or "AscendClassStart")) NodoSobMouse?.Invoke(achado.Id);
+                if (achado.Tipo is not ("ClassStart" or "AscendClassStart") && !achado.Outra) NodoSobMouse?.Invoke(achado.Id);
             }
         }
         else if (achado is not null)

@@ -460,16 +460,19 @@ public partial class MainWindow
         var grupos = (r["grupos"] as JsonArray ?? []).OfType<JsonObject>().ToList();
         var indicePrincipal = (int?)r["principal"] ?? 1;
 
+        _dadosGemas = r;
+        // Sem grupo escolhido (ou ele sumiu): abre o da skill principal
+        if (!grupos.Any(g => (int?)g["indice"] == _grupoAberto))
+        {
+            _grupoAberto = indicePrincipal;
+            _gemaAberta = null;
+        }
         CabecalhoGemas.Children.Add(CartaoSkillPrincipal(r, grupos, indicePrincipal));
         CabecalhoGemas.Children.Add(Subtitulo(T("gemasGrupos")));
         foreach (var g in grupos) ListaGemas.Children.Add(CartaoDoGrupo(g, (int?)g["indice"] == indicePrincipal));
+        MontarEditorGrupo();
         _montandoEquipamento = false;
-        if (_gemaAberta is { } a && a.Grupo > grupos.Count) FecharTrocaGema();
-        if (_gemaAberta is not null)
-        {
-            MontarTrocaGema();
-            if (_sugGemas is null) _ = SugerirGemasAsync();
-        }
+        if (_gemaAberta is not null && _sugGemas is null) _ = SugerirGemasAsync();
     }
 
     // Campo de número da skill principal (estágios, minas); vazio = o padrão do PoB
@@ -600,10 +603,11 @@ public partial class MainWindow
         {
             Child = pilha,
             Background = FundoCartao,
-            BorderBrush = Cores.Hex("#E0E070"),
+            BorderBrush = Cores.Hex("#7A6A2A"),
             BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
             Padding = new Thickness(14, 10, 14, 12),
-            Margin = new Thickness(0, 0, 0, 4),
+            Margin = new Thickness(0, 0, 10, 4),
         };
     }
 
@@ -659,82 +663,197 @@ public partial class MainWindow
         return p;
     }
 
+    // Cores dos cartões de gema, no tom do pobb.in sobre o fundo preto do app
+    private static readonly Brush FundoGrupo = Cores.Hex("#11151C");
+    private static readonly Brush FundoGrupoMouse = Cores.Hex("#18202B");
+    private static readonly Brush BordaGrupo = Cores.Hex("#232B36");
+    private static readonly Brush Dourado = Cores.Hex("#E0E070");
+
+    // Grupo resumido, como no pobb.in: ativas na cor delas, suportes ligados por ├ └, ícone do slot (arte do PoB) no canto
     private FrameworkElement CartaoDoGrupo(JsonObject g, bool ehPrincipal)
     {
         var indice = (int?)g["indice"] ?? 1;
+        var ativoGrupo = (bool?)g["ativo"] == true;
+        var escolhido = _grupoAberto == indice;
+        // Ativas primeiro e os suportes embaixo delas, como o pobb.in (a posição real continua no editor)
+        var todas = (g["gemas"] as JsonArray ?? []).OfType<JsonObject>().Select((x, i) => (Gema: x, Pos: i + 1)).ToList();
+        var ordem = todas.Where(x => (bool?)x.Gema["suporte"] != true).Concat(todas.Where(x => (bool?)x.Gema["suporte"] == true)).ToList();
+        var gemas = ordem.Select(x => x.Gema).ToList();
+        var corpo = new Grid();
+        corpo.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        corpo.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var linhas = new StackPanel();
+        for (var i = 0; i < gemas.Count; i++)
+        {
+            var ge = gemas[i];
+            var pos = ordem[i].Pos;
+            var suporte = (bool?)ge["suporte"] == true;
+            var proxSuporte = i + 1 < gemas.Count && (bool?)gemas[i + 1]["suporte"] == true;
+            var cor = (string?)ge["cor"] ?? "^7";
+            var nome = (string?)ge["nome"] ?? "?";
+            var count = (int?)ge["count"] ?? 1;
+            var linha = new DockPanel { Background = Brushes.Transparent };
+            var nq = Texto($"{(int?)ge["nivel"] ?? 1}/{(int?)ge["qualidade"] ?? 0}", 11, Cinza);
+            nq.Margin = new Thickness(8, 0, 0, 0);
+            DockPanel.SetDock(nq, Dock.Right);
+            linha.Children.Add(nq);
+            var tb = Colorido((suporte ? cor + (proxSuporte ? "├" : "└") : "") + cor + (count > 1 ? count + "x " : "") + nome, 14);
+            tb.Margin = new Thickness(suporte ? 8 : 0, 0, 0, 0);
+            if (!suporte && ehPrincipal && i == 0) tb.FontWeight = FontWeights.Bold;
+            linha.Children.Add(tb);
+            if ((bool?)ge["ativa"] != true) linha.Opacity = 0.35;
+            DicaDoPob(linha, () => _motor.EnviarAsync("dica_gema", new JsonObject { ["grupo"] = indice, ["gema"] = pos }));
+            linhas.Children.Add(linha);
+        }
+        if (gemas.Count == 0) linhas.Children.Add(Texto((string?)g["rotulo"] ?? "", 14, Cinza));
+        corpo.Children.Add(linhas);
+        var canto = new StackPanel { Margin = new Thickness(10, 2, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+        if ((string?)g["icone"] is { } icone && Controles.ArtePob.Arquivo(icone) is { } img)
+        {
+            var im = new Image { Source = img, Width = 20, Height = 20, ToolTip = (string?)g["slot"], HorizontalAlignment = HorizontalAlignment.Right };
+            RenderOptions.SetBitmapScalingMode(im, BitmapScalingMode.HighQuality);
+            canto.Children.Add(im);
+        }
+        if ((bool?)g["fullDps"] == true)
+        {
+            var fd = Texto("Full", 10, Cinza);
+            fd.HorizontalAlignment = HorizontalAlignment.Right;
+            fd.ToolTip = T("fullDpsDica");
+            canto.Children.Add(fd);
+        }
+        Grid.SetColumn(canto, 1);
+        corpo.Children.Add(canto);
+
+        var b = new Border
+        {
+            Child = corpo,
+            Background = FundoGrupo,
+            BorderBrush = escolhido ? Dourado : ehPrincipal ? Cores.Hex("#7A6A2A") : BordaGrupo,
+            BorderThickness = new Thickness(escolhido ? 2 : 1),
+            CornerRadius = new CornerRadius(7),
+            Padding = escolhido ? new Thickness(13, 8, 11, 9) : new Thickness(14, 9, 12, 10),
+            Margin = new Thickness(0, 0, 10, 10),
+            Opacity = ativoGrupo ? 1 : 0.5,
+            Cursor = Cursors.Hand,
+            SnapsToDevicePixels = true,
+        };
+        b.MouseEnter += (_, _) => b.Background = FundoGrupoMouse;
+        b.MouseLeave += (_, _) => b.Background = FundoGrupo;
+        b.MouseLeftButtonUp += (_, _) => AbrirGrupo(indice);
+        return b;
+    }
+
+    // Grupo aberto no editor à direita (como o painel de grupo da aba Skills do PoB)
+    private int _grupoAberto;
+    private JsonObject? _dadosGemas;
+
+    private void AbrirGrupo(int indice)
+    {
+        if (_grupoAberto == indice) return;
+        _grupoAberto = indice;
+        _gemaAberta = null;
+        _sugGemas = null;
+        if (_dadosGemas is not null) MontarGemas(_dadosGemas);
+    }
+
+    private void MontarEditorGrupo()
+    {
+        ListaTrocaGema.Children.Clear();
+        var grupos = (_dadosGemas?["grupos"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        var g = grupos.FirstOrDefault(x => (int?)x["indice"] == _grupoAberto);
+        if (g is null)
+        {
+            PainelTrocaGema.Visibility = Visibility.Collapsed;
+            return;
+        }
+        PainelTrocaGema.Visibility = Visibility.Visible;
+        var indice = _grupoAberto;
         var rotulo = (string?)g["rotulo"] ?? "";
         var doItem = (bool?)g["doItem"] == true;
         var ativoGrupo = (bool?)g["ativo"] == true;
-        var corpo = new StackPanel();
+        var ehPrincipal = (int?)_dadosGemas?["principal"] == indice;
 
-        // Cabeçalho: ligar o grupo, nome com a dica do PoB e o espaço do item numa etiqueta
-        var cab = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
-        var ativo = new CheckBox { IsChecked = ativoGrupo, ToolTip = T("grupoAtivoDica"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0) };
-        ativo.Click += (_, _) => MudarEquipamento(new JsonObject { ["tipo"] = "grupo", ["grupo"] = indice, ["ativo"] = ativo.IsChecked == true },
-            rotulo + ": " + T(ativo.IsChecked == true ? "ligado" : "desligado"));
-        DockPanel.SetDock(ativo, Dock.Left);
-        cab.Children.Add(ativo);
+        // Cabeçalho: ícone do slot, nome do grupo (dica do PoB) e o slot
+        var cab = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        if ((string?)g["icone"] is { } icone && Controles.ArtePob.Arquivo(icone) is { } img)
+        {
+            var im = new Image { Source = img, Width = 22, Height = 22, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(im, Dock.Left);
+            cab.Children.Add(im);
+        }
         if ((string?)g["slot"] is { Length: > 0 } slot)
         {
-            var tag = new Border
-            {
-                Child = Texto(slot, 11, Cinza),
-                BorderBrush = BordaCartao,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(5, 0, 5, 1),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(8, 0, 0, 0),
-            };
-            DockPanel.SetDock(tag, Dock.Right);
-            cab.Children.Add(tag);
+            var sl = Texto(slot, 12, Cinza);
+            DockPanel.SetDock(sl, Dock.Right);
+            cab.Children.Add(sl);
         }
-        var titulo = Texto(rotulo, 14, Brushes.White, negrito: true);
-        titulo.Margin = new Thickness(6, 0, 0, 0);
+        var titulo = Texto(rotulo, 16, Dourado, negrito: true);
         DicaDoPob(titulo, () => _motor.EnviarAsync("dica_grupo", new JsonObject { ["grupo"] = indice }));
         cab.Children.Add(titulo);
-        corpo.Children.Add(cab);
+        ListaTrocaGema.Children.Add(cab);
 
-        // Linha de opções do grupo: principal, Full DPS e origem
-        var linhaOpcoes = new DockPanel { Margin = new Thickness(26, 2, 0, 6) };
-        var opcoes = new WrapPanel();
-        if (ehPrincipal) opcoes.Children.Add(Etiqueta("#E0E070", T("principal")));
-        else if (ativoGrupo && (g["skills"] as JsonArray)?.Count > 0)
-        {
-            var usar = new Button { Content = T("usarPrincipal"), FontSize = 11, Padding = new Thickness(6, 0, 6, 1), VerticalAlignment = VerticalAlignment.Center };
-            usar.Click += (_, _) => MudarEquipamento(new JsonObject { ["tipo"] = "principal", ["grupo"] = indice }, T("tituloSkillPrincipal") + ": " + rotulo);
-            DockPanel.SetDock(usar, Dock.Right);
-            linhaOpcoes.Children.Add(usar);
-        }
-        var full = new CheckBox { Content = "Full DPS", IsChecked = (bool?)g["fullDps"] == true, ToolTip = T("fullDpsDica"), FontSize = 12, Margin = new Thickness(0, 0, 12, 0) };
+        // Opções do grupo: ligado, Full DPS, principal
+        var opcoes = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var ativo = new CheckBox { Content = T("grupoLigado"), IsChecked = ativoGrupo, ToolTip = T("grupoAtivoDica"), Margin = new Thickness(0, 0, 14, 0) };
+        ativo.Click += (_, _) => MudarEquipamento(new JsonObject { ["tipo"] = "grupo", ["grupo"] = indice, ["ativo"] = ativo.IsChecked == true },
+            rotulo + ": " + T(ativo.IsChecked == true ? "ligado" : "desligado"));
+        opcoes.Children.Add(ativo);
+        var full = new CheckBox { Content = "Full DPS", IsChecked = (bool?)g["fullDps"] == true, ToolTip = T("fullDpsDica"), Margin = new Thickness(0, 0, 14, 0) };
         full.Click += (_, _) => MudarEquipamento(new JsonObject { ["tipo"] = "grupo", ["grupo"] = indice, ["fullDps"] = full.IsChecked == true },
             rotulo + " Full DPS: " + T(full.IsChecked == true ? "ligado" : "desligado"));
         opcoes.Children.Add(full);
+        if (ehPrincipal) opcoes.Children.Add(Etiqueta("#E0E070", T("principal")));
+        else if (ativoGrupo && (g["skills"] as JsonArray)?.Count > 0)
+        {
+            var usar = new Button { Content = T("usarPrincipal"), FontSize = 11, Padding = new Thickness(6, 0, 6, 1) };
+            usar.Click += (_, _) => MudarEquipamento(new JsonObject { ["tipo"] = "principal", ["grupo"] = indice }, T("tituloSkillPrincipal") + ": " + rotulo);
+            opcoes.Children.Add(usar);
+        }
         if (doItem) opcoes.Children.Add(Texto(T("vemDoItem"), 12, Cinza));
-        linhaOpcoes.Children.Add(opcoes);
-        corpo.Children.Add(linhaOpcoes);
+        ListaTrocaGema.Children.Add(opcoes);
+
+        // Parte e estágios de cada skill do grupo (ex.: Smite "Melee Hit" / "Area Hit")
+        foreach (var d in (g["detalhes"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var skill = (int?)d["skill"] ?? 1;
+            var linha = new WrapPanel();
+            if (d["partes"] is JsonArray partes && partes.Count > 1)
+            {
+                var atual = (int?)d["parte"] ?? 1;
+                var combo = new ComboBox { MinWidth = 160 };
+                for (var i = 0; i < partes.Count; i++) combo.Items.Add(new ComboBoxItem { Content = (string?)partes[i], Tag = i + 1 });
+                combo.SelectedIndex = Math.Clamp(atual - 1, 0, partes.Count - 1);
+                combo.SelectionChanged += (_, _) =>
+                {
+                    if (combo.SelectedItem is ComboBoxItem { Tag: int i } ci && i != atual)
+                        MudarEquipamento(new JsonObject { ["tipo"] = "parte_skill", ["grupo"] = indice, ["skill"] = skill, ["parte"] = i }, $"{d["nome"]}: {ci.Content}");
+                };
+                linha.Children.Add(CampoRotulado(T("parteDe", (string?)d["nome"] ?? ""), combo));
+            }
+            if (d["estagios"] is { } est)
+            {
+                var caixa = CampoNumero((int?)est ?? 1, !doItem, v => MudarEquipamento(
+                    new JsonObject { ["tipo"] = "parte_skill", ["grupo"] = indice, ["skill"] = skill, ["estagios"] = v }, $"{d["nome"]}: {T("estagios")} {v}"));
+                caixa.Width = 60;
+                linha.Children.Add(CampoRotulado(T("estagios"), caixa));
+            }
+            ListaTrocaGema.Children.Add(linha);
+        }
 
         var gemas = (g["gemas"] as JsonArray ?? []).OfType<JsonObject>().ToList();
-        if (gemas.Count > 0) corpo.Children.Add(TabelaDeGemas(gemas, indice, doItem));
-
-        return new Border
-        {
-            Child = corpo,
-            Background = FundoCartao,
-            BorderBrush = ehPrincipal ? Cores.Hex("#E0E070") : BordaCartao,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(10, 8, 10, 8),
-            Opacity = ativoGrupo ? 1 : 0.55,
-        };
+        ListaTrocaGema.Children.Add(TabelaDeGemas(gemas, indice, doItem));
+        if (_gemaAberta is { } a && a.Grupo == indice) MontarTrocaGema();
     }
 
-    // Gemas em linhas: ligar, nome na cor dela (suportes recuados), nível e qualidade
+    // Gemas em linhas como na aba Skills do PoB: ligada, nome (dica completa; clique abre a troca), nível, qualidade e count
     private Grid TabelaDeGemas(List<JsonObject> gemas, int indice, bool doItem)
     {
-        var tabela = new Grid();
-        tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
+        var tabela = new Grid { Margin = new Thickness(0, 2, 0, 4) };
+        tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
         tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
-        tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+        tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+        tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+        tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
         void Celula(UIElement el, int linha, int coluna)
         {
             Grid.SetRow(el, linha);
@@ -742,14 +861,13 @@ public partial class MainWindow
             tabela.Children.Add(el);
         }
         tabela.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var cabNivel = Texto(T("nivelCurto"), 11, Cinza);
-        cabNivel.HorizontalAlignment = HorizontalAlignment.Center;
-        cabNivel.ToolTip = T("nivel");
-        var cabQual = Texto(T("qualidadeCurto"), 11, Cinza);
-        cabQual.HorizontalAlignment = HorizontalAlignment.Center;
-        cabQual.ToolTip = T("qualidade");
-        Celula(cabNivel, 0, 2);
-        Celula(cabQual, 0, 3);
+        foreach (var (texto, dica, col) in new[] { (T("nivelCurto"), T("nivel"), 2), (T("qualidadeCurto"), T("qualidade"), 3), ("Count", T("countDica"), 4) })
+        {
+            var c = Texto(texto, 11, Cinza);
+            c.HorizontalAlignment = HorizontalAlignment.Center;
+            c.ToolTip = dica;
+            Celula(c, 0, col);
+        }
         for (var i = 0; i < gemas.Count; i++)
         {
             var ge = gemas[i];
@@ -757,45 +875,56 @@ public partial class MainWindow
             var linha = i + 1;
             var nome = (string?)ge["nome"] ?? "?";
             var ligada = (bool?)ge["ativa"] == true;
+            var aberta = _gemaAberta is { } a && a.Grupo == indice && a.Gema == pos;
             tabela.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var chk = new CheckBox { IsChecked = ligada, IsEnabled = !doItem, VerticalAlignment = VerticalAlignment.Center, ToolTip = T("gemaAtivaDica"), Margin = new Thickness(0, 1, 0, 1) };
+            if (aberta)
+            {
+                var fundo = new Border { Background = FundoGrupoMouse, CornerRadius = new CornerRadius(3) };
+                Grid.SetColumnSpan(fundo, 5);
+                Celula(fundo, linha, 0);
+            }
+            var chk = new CheckBox { IsChecked = ligada, IsEnabled = !doItem, VerticalAlignment = VerticalAlignment.Center, ToolTip = T("gemaAtivaDica"), Margin = new Thickness(2, 1, 0, 1) };
             chk.Click += (_, _) => MudarEquipamento(new JsonObject { ["tipo"] = "gema", ["grupo"] = indice, ["gema"] = pos, ["ativa"] = chk.IsChecked == true },
                 nome + ": " + T(chk.IsChecked == true ? "ligado" : "desligado"));
             Celula(chk, linha, 0);
             var suporte = (bool?)ge["suporte"] == true;
-            var nomeTb = Colorido(((string?)ge["cor"] ?? "^7") + nome + ((string?)ge["erro"] is { Length: > 0 } erro ? "   ^xF05050" + erro : ""), suporte ? 13 : 14);
-            nomeTb.Margin = new Thickness(suporte ? 12 : 0, 0, 4, 0);
+            var nomeTb = Colorido(((string?)ge["cor"] ?? "^7") + nome + ((string?)ge["erro"] is { Length: > 0 } erro ? "   ^xF05050" + erro : ""), 14);
+            nomeTb.Margin = new Thickness(suporte ? 10 : 0, 0, 4, 0);
             if (!suporte) nomeTb.FontWeight = FontWeights.SemiBold;
             if (!ligada) nomeTb.Opacity = 0.45;
-            if (!doItem) TornarClicavel(nomeTb, T("trocarGemaDica"), () => AbrirTrocaGema(indice, pos, nome));
+            if (!doItem)
+            {
+                nomeTb.Cursor = Cursors.Hand;
+                nomeTb.MouseEnter += (_, _) => nomeTb.TextDecorations = TextDecorations.Underline;
+                nomeTb.MouseLeave += (_, _) => nomeTb.TextDecorations = null;
+                nomeTb.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    AbrirTrocaGema(indice, pos, nome);
+                };
+            }
+            DicaDoPob(nomeTb, () => _motor.EnviarAsync("dica_gema", new JsonObject { ["grupo"] = indice, ["gema"] = pos }));
             Celula(nomeTb, linha, 1);
             Celula(CampoNumero((int?)ge["nivel"] ?? 1, !doItem, v => MudarEquipamento(
                 new JsonObject { ["tipo"] = "gema", ["grupo"] = indice, ["gema"] = pos, ["nivel"] = v }, $"{nome}: {T("nivel")} {v}")), linha, 2);
             Celula(CampoNumero((int?)ge["qualidade"] ?? 0, !doItem, v => MudarEquipamento(
                 new JsonObject { ["tipo"] = "gema", ["grupo"] = indice, ["gema"] = pos, ["qualidade"] = v }, $"{nome}: {T("qualidade")} {v}")), linha, 3);
+            Celula(CampoNumero((int?)ge["count"] ?? 1, !doItem, v => MudarEquipamento(
+                new JsonObject { ["tipo"] = "gema", ["grupo"] = indice, ["gema"] = pos, ["count"] = v }, $"{nome}: Count {v}")), linha, 4);
         }
         if (!doItem)
         {
             tabela.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var novo = Texto("+ " + T("adicionarSuporte"), 12, Cinza);
-            novo.Margin = new Thickness(12, 3, 0, 0);
-            TornarClicavel(novo, T("adicionarSuporteDica"), () => AbrirTrocaGema(indice, gemas.Count + 1, null));
+            novo.Margin = new Thickness(10, 4, 0, 0);
+            novo.Cursor = Cursors.Hand;
+            novo.ToolTip = T("adicionarSuporteDica");
+            novo.MouseEnter += (_, _) => novo.TextDecorations = TextDecorations.Underline;
+            novo.MouseLeave += (_, _) => novo.TextDecorations = null;
+            novo.MouseLeftButtonUp += (_, _) => AbrirTrocaGema(indice, gemas.Count + 1, null);
             Celula(novo, gemas.Count + 1, 1);
         }
         return tabela;
-    }
-
-    private static void TornarClicavel(TextBlock tb, string dica, Action clique)
-    {
-        tb.Cursor = Cursors.Hand;
-        tb.ToolTip = dica;
-        tb.MouseEnter += (_, _) => tb.TextDecorations = TextDecorations.Underline;
-        tb.MouseLeave += (_, _) => tb.TextDecorations = null;
-        tb.MouseLeftButtonUp += (_, e) =>
-        {
-            e.Handled = true;
-            clique();
-        };
     }
 
     // Troca de gema: posição aberta, nível/qualidade escolhidos, resultado do motor e filtro por nome
@@ -813,8 +942,7 @@ public partial class MainWindow
         _gemaAberta = (grupo, gema, nome);
         _sugGemas = null;
         _filtroGema = "";
-        PainelTrocaGema.Visibility = Visibility.Visible;
-        MontarTrocaGema();
+        MontarEditorGrupo();
         _ = SugerirGemasAsync();
     }
 
@@ -822,25 +950,28 @@ public partial class MainWindow
     {
         _gemaAberta = null;
         _sugGemas = null;
-        PainelTrocaGema.Visibility = Visibility.Collapsed;
+        MontarEditorGrupo();
     }
 
+    // Seção de troca embaixo das gemas do grupo
     private void MontarTrocaGema()
     {
-        ListaTrocaGema.Children.Clear();
         if (_gemaAberta is not { } a) return;
         var objetivo = (ComboObjetivo.SelectedItem as OpcaoObjetivo)?.Rotulo ?? _objetivo;
+        var secao = new Border { BorderBrush = BordaGrupo, BorderThickness = new Thickness(0, 1, 0, 0), Margin = new Thickness(0, 8, 0, 0), Padding = new Thickness(0, 8, 0, 0) };
+        var pilha = new StackPanel();
+        secao.Child = pilha;
         var cab = new DockPanel();
         var fechar = new Button { Content = "✕", Padding = new Thickness(6, 0, 6, 1), FontSize = 11, ToolTip = T("fechar") };
         fechar.Click += (_, _) => FecharTrocaGema();
         DockPanel.SetDock(fechar, Dock.Right);
         cab.Children.Add(fechar);
-        cab.Children.Add(Texto(a.Nome is null ? T("adicionarSuporte") : T("trocarGemaTitulo", a.Nome), 15, Cores.Hex("#E0E070"), negrito: true));
-        ListaTrocaGema.Children.Add(cab);
-        ListaTrocaGema.Children.Add(new TextBlock { Text = T("trocarGemaExplica", objetivo), Foreground = Cinza, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 6) });
+        cab.Children.Add(Texto(a.Nome is null ? T("adicionarSuporte") : T("trocarGemaTitulo", a.Nome), 14, Dourado, negrito: true));
+        pilha.Children.Add(cab);
+        pilha.Children.Add(new TextBlock { Text = T("trocarGemaExplica", objetivo), Foreground = Cinza, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 6) });
 
         // Nível / qualidade considerados para as gemas testadas
-        var combo = new ComboBox { MinWidth = 150 };
+        var combo = new ComboBox { MinWidth = 140 };
         foreach (var (id, rotulo) in PresetsGema)
         {
             var ci = new ComboBoxItem { Content = id == "atual" ? T("presetAtual") : rotulo, Tag = id };
@@ -856,20 +987,21 @@ public partial class MainWindow
                 _ = SugerirGemasAsync();
             }
         };
-        var linha = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var linha = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
         linha.Children.Add(CampoRotulado(T("nivelQualidade"), combo));
-        var busca = new TextBox { Text = _filtroGema, Width = 160 };
+        var busca = new TextBox { Text = _filtroGema, Width = 150 };
         busca.TextChanged += (_, _) =>
         {
             _filtroGema = busca.Text;
             MontarListaSugGemas();
         };
         linha.Children.Add(CampoRotulado(T("buscarGema"), busca));
-        ListaTrocaGema.Children.Add(linha);
+        pilha.Children.Add(linha);
         _textoSugGemas = new TextBlock { Foreground = Cinza, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 4) };
-        ListaTrocaGema.Children.Add(_textoSugGemas);
+        pilha.Children.Add(_textoSugGemas);
         _listaSug = new StackPanel();
-        ListaTrocaGema.Children.Add(_listaSug);
+        pilha.Children.Add(_listaSug);
+        ListaTrocaGema.Children.Add(secao);
         MontarListaSugGemas();
     }
 
@@ -886,8 +1018,7 @@ public partial class MainWindow
         }
         var pos = (_sugGemas["posicoes"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault();
         var lista = (pos?["sugestoes"] as JsonArray ?? []).OfType<JsonObject>().ToList();
-        _textoSugGemas.Text = pos?["ativa"] is not null ? T("gemaAtivaSoNivel")
-            : T("gemasTestadas", _sugGemas["testados"]);
+        _textoSugGemas.Text = pos?["ativa"] is not null ? T("gemaAtivaSoNivel") : T("gemasTestadas", _sugGemas["testados"]);
         var filtro = _filtroGema.Trim();
         foreach (var x in lista.Where(x => filtro.Length == 0 || ((string?)x["nome"] ?? "").Contains(filtro, StringComparison.OrdinalIgnoreCase)).Take(60))
         {
@@ -903,23 +1034,38 @@ public partial class MainWindow
             var tb = Colorido(((string?)x["cor"] ?? "^7") + nome + "^x8C8C8C  " + nivel + "/" + qual + (mesma ? "  " + T("soNivelQualidade") : ""), 14);
             tb.FontWeight = FontWeights.SemiBold;
             topo.Children.Add(tb);
-            var pilha = new StackPanel();
-            pilha.Children.Add(topo);
-            pilha.Children.Add(Texto($"DPS {(double?)x["dps"] ?? 0:+0.0;-0.0;0}%   ·   EHP {(double?)x["ehp"] ?? 0:+0.0;-0.0;0}%", 12, Cinza));
+            var p = new StackPanel();
+            p.Children.Add(topo);
+            p.Children.Add(Texto($"DPS {(double?)x["dps"] ?? 0:+0.0;-0.0;0}%   ·   EHP {(double?)x["ehp"] ?? 0:+0.0;-0.0;0}%", 12, Cinza));
             var gemId = (string?)x["gemId"];
             var desc = a.Nome is null ? T("suporteAdicionado", nome, nivel, qual) : mesma ? $"{nome}: {nivel}/{qual}" : T("gemaTrocada", a.Nome, nome, nivel, qual);
-            _listaSug.Children.Add(Cartao(pilha, false, () =>
+            var cartao = new Border
+            {
+                Child = p,
+                Background = FundoGrupo,
+                BorderBrush = BordaGrupo,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(10, 5, 10, 6),
+                Margin = new Thickness(0, 0, 0, 4),
+                Cursor = Cursors.Hand,
+            };
+            cartao.MouseEnter += (_, _) => cartao.Background = FundoGrupoMouse;
+            cartao.MouseLeave += (_, _) => cartao.Background = FundoGrupo;
+            cartao.MouseLeftButtonUp += (_, _) =>
             {
                 // Depois de trocar, a posição passa a ter a gema nova
                 _gemaAberta = (a.Grupo, a.Gema, nome);
                 MudarEquipamento(new JsonObject { ["tipo"] = "trocar_gema", ["grupo"] = a.Grupo, ["gema"] = a.Gema, ["gemId"] = gemId, ["nivel"] = nivel, ["qualidade"] = qual }, desc);
-            }));
+            };
+            _listaSug.Children.Add(cartao);
         }
         if (a.Nome is not null && pos?["ativa"] is null)
             _listaSug.Children.Add(Cartao(Texto(T("tirarGema", a.Nome), 13, Cinza), false, () =>
             {
                 var nome = a.Nome;
-                FecharTrocaGema();
+                _gemaAberta = null;
+                _sugGemas = null;
                 MudarEquipamento(new JsonObject { ["tipo"] = "trocar_gema", ["grupo"] = a.Grupo, ["gema"] = a.Gema, ["gemId"] = "" }, T("tirarGema", nome));
             }));
     }

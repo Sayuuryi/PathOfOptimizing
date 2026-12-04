@@ -566,6 +566,10 @@ function comandos.dica_anoint(args)
 	return { linhas = equipamento.dicaAnoint(buildAtual(), args.nodo) }
 end
 
+function comandos.dica_gema(args)
+	return { linhas = equipamento.dicaGema(buildAtual(), args.grupo, args.gema) }
+end
+
 function comandos.dica_grupo(args)
 	return { linhas = equipamento.dicaGrupo(buildAtual(), args.grupo) }
 end
@@ -577,7 +581,8 @@ local mudancas = {
 	conjunto_itens = function(b, a) equipamento.conjuntoItens(b, a.id) end,
 	colar_item = function(b, a) equipamento.colarItem(b, a.texto, a.slot) end,
 	grupo = function(b, a) equipamento.definirGrupo(b, a.grupo, a.ativo, a.fullDps) end,
-	gema = function(b, a) equipamento.definirGema(b, a.grupo, a.gema, a.nivel, a.qualidade, a.ativa) end,
+	gema = function(b, a) equipamento.definirGema(b, a.grupo, a.gema, a.nivel, a.qualidade, a.ativa, a.count) end,
+	parte_skill = function(b, a) equipamento.parteSkill(b, a.grupo, a.skill, a.parte, a.estagios) end,
 	principal = function(b, a) equipamento.definirPrincipal(b, a.grupo, a.skill, a.parte, a) end,
 	conjunto_skills = function(b, a) equipamento.conjuntoSkills(b, a.id) end,
 	anoint = function(b, a) equipamento.anointar(b, a.nodo) end,
