@@ -5,44 +5,94 @@ using System.Windows.Media;
 
 namespace Otimizador.App.Controles;
 
-// Janela pequena que pede um nome (salvar, renomear, duplicar), no mesmo visual escuro do app
+// Janelas pequenas (nome, confirmação, mensagem) no mesmo visual do aviso do canto, no lugar da MessageBox do Windows
 public static class Pergunta
 {
-    public static string? Texto(Window dono, string titulo, string rotulo, string inicial)
+    private static Brush Recurso(string chave, Brush padrao) => Application.Current?.TryFindResource(chave) as Brush ?? padrao;
+
+    private static (Window Janela, StackPanel Corpo, StackPanel Botoes) Montar(Window? dono, string titulo, bool erro)
     {
-        var caixa = new TextBox { Text = inicial, Margin = new Thickness(0, 6, 0, 0), MinWidth = 360 };
-        var ok = new Button { Content = Textos.T("ok"), IsDefault = true, MinWidth = 80, Margin = new Thickness(0, 0, 6, 0) };
-        var cancelar = new Button { Content = Textos.T("cancelar"), IsCancel = true, MinWidth = 80 };
-        var botoes = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        botoes.Children.Add(ok);
-        botoes.Children.Add(cancelar);
-        var corpo = new StackPanel { Margin = new Thickness(14) };
-        corpo.Children.Add(new TextBlock { Text = rotulo, TextWrapping = TextWrapping.Wrap });
-        corpo.Children.Add(caixa);
-        corpo.Children.Add(botoes);
+        var cor = erro ? Recurso("Vermelho", Brushes.IndianRed) : Recurso("Aviso", Brushes.Orange);
+        var corpo = new StackPanel { Margin = new Thickness(16, 12, 16, 14), MaxWidth = 520 };
+        corpo.Children.Add(new TextBlock { Text = titulo, FontWeight = FontWeights.Bold, FontSize = 14, Foreground = cor, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap });
+        var botoes = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
         var janela = new Window
         {
             Title = titulo,
             Owner = dono,
-            Content = corpo,
+            Content = new Border { BorderBrush = cor, BorderThickness = new Thickness(1), Background = Brushes.Black, Child = corpo },
             SizeToContent = SizeToContent.WidthAndHeight,
             ResizeMode = ResizeMode.NoResize,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None,
+            WindowStartupLocation = dono is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = dono is null,
             Background = Brushes.Black,
             Foreground = Brushes.White,
-            FontFamily = dono.FontFamily,
+            FontFamily = dono?.FontFamily ?? SystemFonts.MessageFontFamily,
+            FontSize = 13,
         };
+        // Sem barra de título: arrasta pelo corpo e Esc fecha
+        corpo.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ButtonState == MouseButtonState.Pressed) janela.DragMove();
+        };
+        return (janela, corpo, botoes);
+    }
+
+    private static Button Botao(string texto, bool principal)
+    {
+        var b = new Button { Content = texto, MinWidth = 84, Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(10, 2, 10, 2) };
+        if (principal && Application.Current?.TryFindResource("BotaoPrincipal") is Style s) b.Style = s;
+        return b;
+    }
+
+    public static string? Texto(Window dono, string titulo, string rotulo, string inicial)
+    {
+        var (janela, corpo, botoes) = Montar(dono, titulo, erro: false);
+        var caixa = new TextBox { Text = inicial, Margin = new Thickness(0, 6, 0, 0), MinWidth = 380 };
+        var ok = Botao(Textos.T("ok"), principal: true);
+        ok.IsDefault = true;
+        var cancelar = Botao(Textos.T("cancelar"), principal: false);
+        cancelar.IsCancel = true;
+        botoes.Children.Add(ok);
+        botoes.Children.Add(cancelar);
+        corpo.Children.Add(new TextBlock { Text = rotulo, TextWrapping = TextWrapping.Wrap });
+        corpo.Children.Add(caixa);
+        corpo.Children.Add(botoes);
         ok.Click += (_, _) => janela.DialogResult = true;
         janela.Loaded += (_, _) =>
         {
             caixa.Focus();
             caixa.SelectAll();
         };
-        caixa.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter) janela.DialogResult = true;
-        };
         return janela.ShowDialog() == true && caixa.Text.Trim().Length > 0 ? caixa.Text.Trim() : null;
+    }
+
+    // Sim/Não; o padrão (Enter) é a resposta segura quando a ação apaga ou escreve por cima
+    public static bool Confirmar(Window dono, string titulo, string texto, string sim, string nao)
+    {
+        var (janela, corpo, botoes) = Montar(dono, titulo, erro: false);
+        var bSim = Botao(sim, principal: true);
+        var bNao = Botao(nao, principal: false);
+        bNao.IsCancel = true;
+        bNao.IsDefault = true;
+        botoes.Children.Add(bSim);
+        botoes.Children.Add(bNao);
+        corpo.Children.Add(new TextBlock { Text = texto, TextWrapping = TextWrapping.Wrap });
+        corpo.Children.Add(botoes);
+        bSim.Click += (_, _) => janela.DialogResult = true;
+        return janela.ShowDialog() == true;
+    }
+
+    public static void Mensagem(Window? dono, string titulo, string texto, bool erro = false)
+    {
+        var (janela, corpo, botoes) = Montar(dono, titulo, erro);
+        var ok = Botao(Textos.T("ok"), principal: true);
+        ok.IsDefault = true;
+        ok.IsCancel = true;
+        botoes.Children.Add(ok);
+        corpo.Children.Add(new TextBlock { Text = texto, TextWrapping = TextWrapping.Wrap });
+        corpo.Children.Add(botoes);
+        janela.ShowDialog();
     }
 }

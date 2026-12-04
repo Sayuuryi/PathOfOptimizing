@@ -14,7 +14,7 @@ public partial class App : Application
 
     private static void ErroNaoTratado(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        MessageBox.Show(e.Exception.Message, "Erro inesperado", MessageBoxButton.OK, MessageBoxImage.Error);
+        Controles.Pergunta.Mensagem(Current?.MainWindow, Textos.T("erroInesperado"), e.Exception.Message, erro: true);
         e.Handled = true;
     }
 }

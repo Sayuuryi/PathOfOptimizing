@@ -133,7 +133,7 @@ public partial class MainWindow : Window
         catch (Exception e)
         {
             Status(T("stErro", e.Message));
-            MessageBox.Show(this, e.Message + "\n\n" + T("erroPob"), T("erroIniciar"), MessageBoxButton.OK, MessageBoxImage.Error);
+            Controles.Pergunta.Mensagem(this, T("erroIniciar"), e.Message + "\n\n" + T("erroPob"), erro: true);
         }
     }
 
@@ -205,7 +205,7 @@ public partial class MainWindow : Window
         var msg = e is MotorException me ? me.Resumo : e.Message;
         Status(titulo + ": " + msg);
         if (e is MotorException) Registrar(e.Message);
-        MessageBox.Show(this, msg, titulo, MessageBoxButton.OK, MessageBoxImage.Warning);
+        Controles.Pergunta.Mensagem(this, titulo, msg, erro: true);
     }
 
     private void AtualizarListaBuilds()
@@ -265,7 +265,7 @@ public partial class MainWindow : Window
         {
             if (File.Exists(destino) && !string.Equals(destino, b.Caminho, StringComparison.OrdinalIgnoreCase))
             {
-                MessageBox.Show(this, T("jaExiste", limpo), T("renomear"), MessageBoxButton.OK, MessageBoxImage.Information);
+                Controles.Pergunta.Mensagem(this, T("renomear"), T("jaExiste", limpo));
                 return;
             }
             File.Move(b.Caminho, destino);
@@ -300,7 +300,7 @@ public partial class MainWindow : Window
         {
             if (File.Exists(destino))
             {
-                MessageBox.Show(this, T("jaExiste", limpo), T("duplicar"), MessageBoxButton.OK, MessageBoxImage.Information);
+                Controles.Pergunta.Mensagem(this, T("duplicar"), T("jaExiste", limpo));
                 return;
             }
             File.Copy(b.Caminho, destino);
@@ -317,7 +317,7 @@ public partial class MainWindow : Window
     private void ExcluirBuild_Click(object sender, RoutedEventArgs e)
     {
         if (ListaBuilds.SelectedItem is not BuildLocal b) return;
-        if (MessageBox.Show(this, T("confirmarExcluir", b.Nome), T("excluir"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        if (!Controles.Pergunta.Confirmar(this, T("excluir"), T("confirmarExcluir", b.Nome), T("excluir"), T("cancelar"))) return;
         try
         {
             Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(b.Caminho, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
@@ -690,7 +690,7 @@ public partial class MainWindow : Window
         {
             if (ListaBuilds.SelectedItem is not BuildLocal b)
             {
-                MessageBox.Show(this, T("faltaBuildMsg"), T("faltaBuild"), MessageBoxButton.OK, MessageBoxImage.Information);
+                Controles.Pergunta.Mensagem(this, T("faltaBuild"), T("faltaBuildMsg"));
                 return;
             }
             xmlBase = await File.ReadAllTextAsync(b.Caminho);
@@ -1429,8 +1429,18 @@ public partial class MainWindow : Window
 
     // Atualização automática
 
+    private bool _procurandoAtualizacao;
+    private string? _avisoAtualizacaoMostrado;
+
     private async Task ProcurarAtualizacaoAsync(bool manual)
     {
+        if (_procurandoAtualizacao) return;
+        if (_versaoNova is not null)
+        {
+            if (manual) TextoAtualizacao.Text = T("atualizacaoTitulo", _versaoNova.Tag);
+            return;
+        }
+        _procurandoAtualizacao = true;
         BotaoProcurarAgora.IsEnabled = false;
         if (manual) TextoAtualizacao.Text = T("procurando");
         try
@@ -1442,7 +1452,6 @@ public partial class MainWindow : Window
                 {
                     TextoAtualizacao.Text = T("semAtualizacao");
                     Status(T("semAtualizacao") + " (" + Atualizador.TextoAtual + ")");
-                    MostrarAviso(T("atualizacoes"), T("semAtualizacao") + " (" + Atualizador.TextoAtual + ")", T("ok"), () => { });
                 }
                 return;
             }
@@ -1453,7 +1462,11 @@ public partial class MainWindow : Window
             BotaoAtualizacao.Style = (Style)FindResource("BotaoPrincipal");
             BotaoInstalar.Content = T("instalarVersao", v.Tag);
             BotaoInstalar.Visibility = Visibility.Visible;
-            MostrarAviso(T("atualizacaoTitulo", v.Tag), T("atualizacaoTexto"), T("instalarVersao", v.Tag), () => _ = AtualizarAsync(v));
+            if (_avisoAtualizacaoMostrado != v.Tag)
+            {
+                _avisoAtualizacaoMostrado = v.Tag;
+                MostrarAviso(T("atualizacaoTitulo", v.Tag), T("atualizacaoTexto"), T("instalarVersao", v.Tag), () => _ = AtualizarAsync(v));
+            }
         }
         catch (Exception e) when (e is System.Net.Http.HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
@@ -1464,6 +1477,7 @@ public partial class MainWindow : Window
         finally
         {
             BotaoProcurarAgora.IsEnabled = true;
+            _procurandoAtualizacao = false;
         }
     }
 
@@ -1471,10 +1485,10 @@ public partial class MainWindow : Window
 
     private async void BotaoAtualizacao_Click(object sender, RoutedEventArgs e)
     {
+        // Como no PoB: o botão "Instalar vX" já é a confirmação
         if (_versaoNova is { } v)
         {
-            if (MessageBox.Show(this, T("confirmarAtualizar", v.Tag), T("atualizacoes"), MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                await AtualizarAsync(v);
+            await AtualizarAsync(v);
             return;
         }
         BotaoAtualizacao.IsEnabled = false;
@@ -1490,9 +1504,15 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _instalando;
+
     private async Task AtualizarAsync(Atualizador.Versao v)
     {
-        if (_otimizando) return;
+        if (_otimizando || _instalando) return;
+        _instalando = true;
+        FecharAviso();
+        BotaoAtualizacao.IsEnabled = BotaoInstalar.IsEnabled = false;
+        TextoBotaoAtualizacao.Text = T("baixandoCurto");
         Ocupado(true);
         try
         {
@@ -1510,6 +1530,9 @@ public partial class MainWindow : Window
             or InvalidDataException or TaskCanceledException or InvalidOperationException)
         {
             MostrarErro(e, T("erroAtualizar"));
+            _instalando = false;
+            BotaoAtualizacao.IsEnabled = BotaoInstalar.IsEnabled = true;
+            TextoBotaoAtualizacao.Text = T("instalarVersao", v.Tag);
         }
         finally
         {
@@ -1563,7 +1586,7 @@ public partial class MainWindow : Window
             if (nome is null || NomeDeArquivo(nome) is not { Length: > 0 } limpo) return;
             var caminho = Path.Combine(pasta, limpo + ".xml");
             // Escrever por cima só com confirmação (inclusive a build original)
-            if (File.Exists(caminho) && MessageBox.Show(this, T("confirmarSobrescrever", limpo), T("salvar"), MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            if (File.Exists(caminho) && !Controles.Pergunta.Confirmar(this, T("salvar"), T("confirmarSobrescrever", limpo), T("sobrescrever"), T("cancelar"))) return;
             await File.WriteAllTextAsync(caminho, xml, new UTF8Encoding(false));
             AtualizarListaBuilds();
             Status(T("stSalvo", Path.GetFileName(caminho)));

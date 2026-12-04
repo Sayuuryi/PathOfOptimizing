@@ -12,7 +12,7 @@
     <AssemblyName>PathOfOptimizing</AssemblyName>
     <RootNamespace>Otimizador.App</RootNamespace>
     <Product>Path of Optimizing</Product>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <AssemblyTitle>Path of Optimizing</AssemblyTitle>
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
     <!-- Main próprio: o mesmo .exe abre a janela ou, com o argumento motor, vira o motor de cálculo -->
