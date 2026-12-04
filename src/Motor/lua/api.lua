@@ -550,6 +550,18 @@ function comandos.sugerir_anoint(args)
 	return r
 end
 
+function comandos.sugerir_gemas(args)
+	local build = buildAtual()
+	local ok, r = pcall(otimizador.sugerirGemas, build, args, equipamento)
+	if not ok then
+		if type(r) == "table" and r.cancelado then
+			return { cancelado = true, posicoes = { } }
+		end
+		error(r, 0)
+	end
+	return r
+end
+
 function comandos.dica_anoint(args)
 	return { linhas = equipamento.dicaAnoint(buildAtual(), args.nodo) }
 end
@@ -566,9 +578,10 @@ local mudancas = {
 	colar_item = function(b, a) equipamento.colarItem(b, a.texto, a.slot) end,
 	grupo = function(b, a) equipamento.definirGrupo(b, a.grupo, a.ativo, a.fullDps) end,
 	gema = function(b, a) equipamento.definirGema(b, a.grupo, a.gema, a.nivel, a.qualidade, a.ativa) end,
-	principal = function(b, a) equipamento.definirPrincipal(b, a.grupo, a.skill, a.parte) end,
+	principal = function(b, a) equipamento.definirPrincipal(b, a.grupo, a.skill, a.parte, a) end,
 	conjunto_skills = function(b, a) equipamento.conjuntoSkills(b, a.id) end,
 	anoint = function(b, a) equipamento.anointar(b, a.nodo) end,
+	trocar_gema = function(b, a) equipamento.trocarGema(b, a.grupo, a.gema, a.gemId, a.nivel, a.qualidade) end,
 }
 
 function comandos.mudar_equipamento(args)

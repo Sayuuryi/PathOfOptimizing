@@ -53,9 +53,23 @@ local function listaDeStats(build, lista, actor, prefixo, r)
 					v = type(v) == "table" and v[sd.childStat] or nil
 				end
 				if sd.stat == "SkillDPS" and type(v) == "table" then
+					-- Como o PoB: maior dano primeiro, com o gatilho, a parte da skill e de onde ela vem
+					local lista = { }
 					for _, s in ipairs(v) do
-						t_insert(r, { k = prefixo .. "SkillDPS:" .. tostring(s.name), r = colorCodes.CUSTOM .. (s.count >= 2 and (s.count .. "x ") or "") .. tostring(s.name) .. ":",
-							v = build:FormatStat({ fmt = ".1f", compactValue = true }, s.dps * s.count), n = s.dps * s.count, p = true, d = 1, s = "" })
+						t_insert(lista, s)
+					end
+					table.sort(lista, function(a, b) return (a.dps * a.count) > (b.dps * b.count) end)
+					for _, s in ipairs(lista) do
+						local gatilho = s.trigger and s.trigger ~= "" and (colorCodes.WARNING .. " (" .. s.trigger .. ")" .. colorCodes.CUSTOM) or ""
+						t_insert(r, { k = prefixo .. "SkillDPS:" .. tostring(s.name) .. "|" .. tostring(s.skillPart or "") .. "|" .. tostring(s.source or ""),
+							r = colorCodes.CUSTOM .. (s.count >= 2 and (s.count .. "x ") or "") .. tostring(s.name) .. gatilho .. ":",
+							v = build:FormatStat({ fmt = ".1f", compactValue = sd.compactValue }, s.dps * s.count), n = s.dps * s.count, p = true, d = 1, s = "" })
+						if s.skillPart then
+							t_insert(r, { nota = "^8" .. s.skillPart })
+						end
+						if s.source then
+							t_insert(r, { nota = colorCodes.WARNING .. "from " .. s.source })
+						end
 					end
 				elseif type(v) == "number" and not sd.hideStat and ((sd.condFunc and sd.condFunc(v, o)) or (not sd.condFunc and v ~= 0)) then
 					local over = sd.overCapStat and o[sd.overCapStat] or nil
@@ -103,10 +117,33 @@ function M.stats(build)
 	if not env or not env.player then
 		return r
 	end
+	-- Mensagens da skill principal, como no topo da barra do PoB (linha longa quebrada nos dois-pontos)
+	local function mensagens(skill)
+		if not skill or not skill.infoMessage then
+			return
+		end
+		if #skill.infoMessage > 40 then
+			for parte in string.gmatch(skill.infoMessage, "([^:]+)") do
+				t_insert(r, { nota = colorCodes.CUSTOM .. parte })
+			end
+		else
+			t_insert(r, { nota = colorCodes.CUSTOM .. skill.infoMessage })
+		end
+		if skill.infoMessage2 then
+			t_insert(r, { nota = "^8" .. skill.infoMessage2 })
+		end
+	end
+	mensagens(env.player.mainSkill)
 	if env.minion then
 		t_insert(r, { titulo = "minion" })
+		mensagens(env.minion.mainSkill)
 		listaDeStats(build, build.minionDisplayStats, env.minion, "Minion:", r)
 		t_insert(r, { titulo = "player" })
+	end
+	local principal = env.player.mainSkill
+	if principal and principal.skillFlags and principal.skillFlags.disable then
+		t_insert(r, { nota = "^7Skill disabled:" })
+		t_insert(r, { nota = "^7" .. tostring(principal.disableReason or "") })
 	end
 	listaDeStats(build, build.displayStats, env.player, "", r)
 	while #r > 0 and r[#r].sep do

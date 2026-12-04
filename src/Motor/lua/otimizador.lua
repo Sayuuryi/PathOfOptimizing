@@ -1651,6 +1651,128 @@ function M.sugerirAnoints(build, args, equip)
 	return { sugestoes = top, atual = atual, testados = #lista, amuleto = item.title ~= "" and item.title or item.name }
 end
 
+-- Sugestão de gemas: cada suporte possível no lugar de uma gema do grupo (ou numa posição nova), no nível e qualidade
+-- escolhidos, calculado como o "sort by DPS" do seletor de gemas do PoB (troca na lista, calcula, devolve a original)
+function M.sugerirGemas(build, args, equip)
+	local grupo = equip.grupoDoIndice(build, args.grupo)
+	if grupo.source then
+		error("Gemas que vêm de um item não podem ser mudadas aqui", 0)
+	end
+	local objetivo = args.objetivo or "dps"
+	local pontuar = criarPontuacao(objetivo, tonumber(args.pesoDefesa))
+	local calcMisc = build.calcsTab:GetMiscCalculator()
+	local full = METRICAS[objetivo] and METRICAS[objetivo].fullDps or nil
+	local saidaBase = calcMisc({ }, full)
+	local base, statsBase = pontuar(saidaBase), estatisticas(saidaBase)
+	local metrica = METRICAS[objetivo]
+	local peso = m_min(m_max(tonumber(args.pesoDefesa) or 0.5, 0), 1)
+	local valorBase = metrica and metrica.valor(saidaBase) or 0
+	local lista = grupo.gemList
+
+	local function comGema(pos, gd, nivel, qual)
+		local g = lista[pos]
+		local salvo = g and { g.gemData, g.level, g.quality, g.enabled, g.displayEffect }
+		if not g then
+			g = { count = 1, enabled = true, enableGlobal1 = true, enableGlobal2 = true, gemId = gd.id, nameSpec = gd.name, skillId = gd.grantedEffectId }
+			lista[pos] = g
+		end
+		g.gemData, g.level, g.quality, g.enabled, g.displayEffect = gd, nivel, qual, true, nil
+		local ok, saida = pcall(calcMisc, { }, full)
+		if salvo then
+			g.gemData, g.level, g.quality, g.enabled, g.displayEffect = salvo[1], salvo[2], salvo[3], salvo[4], salvo[5]
+		else
+			lista[pos] = nil
+		end
+		if not ok then
+			error(saida, 0)
+		end
+		return saida
+	end
+
+	local function medir(saida)
+		local st = estatisticas(saida)
+		local function pct(k)
+			return statsBase[k] ~= 0 and (st[k] - statsBase[k]) / m_abs(statsBase[k]) * 100 or 0
+		end
+		local ganho = metrica and (valorBase ~= 0 and (metrica.valor(saida) - valorBase) / m_abs(valorBase) * 100 or 0)
+			or (pct("dps") * (1 - peso) + pct("ehp") * peso)
+		return pontuar(saida) - base, ganho, pct("dps"), pct("ehp")
+	end
+
+	-- Posições: a pedida, ou todos os suportes do grupo e uma posição nova
+	local posicoes = { }
+	if args.gema then
+		posicoes[1] = tonumber(args.gema)
+	else
+		for i, g in ipairs(lista) do
+			if not (g.gemData and not g.gemData.grantedEffect.support) then
+				t_insert(posicoes, i)
+			end
+		end
+		t_insert(posicoes, #lista + 1)
+	end
+	local trabalho, total = { }, 0
+	for _, pos in ipairs(posicoes) do
+		local cands, atual = equip.gemasCandidatas(build, args.grupo, pos)
+		t_insert(trabalho, { pos = pos, cands = cands, atual = atual })
+		total = total + #cands + 1
+	end
+	local feitos, ultimo = 0, 0
+	local function passo()
+		feitos = feitos + 1
+		if cancelado() then
+			error({ cancelado = true })
+		end
+		local agora = GetTime()
+		if agora - ultimo > 120 then
+			ultimo = agora
+			evento({ tipo = "progresso_gemas", feitos = feitos, total = total })
+		end
+	end
+	local r = { }
+	for _, t in ipairs(trabalho) do
+		local itens = { }
+		local atual = t.atual
+		-- A própria gema no nível e qualidade escolhidos
+		if atual and atual.gemData then
+			local nv = equip.nivelNoPadrao(build, atual.gemData, args.nivel, atual.level)
+			local q = equip.qualidadeNoPadrao(args.qualidade, atual.quality)
+			if nv ~= atual.level or q ~= (atual.quality or 0) then
+				local pontos, ganho, dps, ehp = medir(comGema(t.pos, atual.gemData, nv, q))
+				t_insert(itens, { gemId = atual.gemData.id, nome = atual.gemData.name, cor = atual.color, nivel = nv, qualidade = q, mesma = true,
+					pontos = pontos, ganho = ganho, dps = dps, ehp = ehp })
+			end
+		end
+		passo()
+		local qAtual = atual and atual.quality or build.skillsTab.defaultGemQuality or 0
+		for _, gd in ipairs(t.cands) do
+			local nv = equip.nivelNoPadrao(build, gd, args.nivel, nil)
+			local q = equip.qualidadeNoPadrao(args.qualidade, qAtual)
+			local pontos, ganho, dps, ehp = medir(comGema(t.pos, gd, nv, q))
+			local ge = gd.grantedEffect
+			t_insert(itens, { gemId = gd.id, nome = gd.name, nivel = nv, qualidade = q, pontos = pontos, ganho = ganho, dps = dps, ehp = ehp,
+				cor = ge.color == 1 and colorCodes.STRENGTH or ge.color == 2 and colorCodes.DEXTERITY or ge.color == 3 and colorCodes.INTELLIGENCE or colorCodes.NORMAL })
+			passo()
+		end
+		t_sort(itens, function(a, b)
+			if a.pontos ~= b.pontos then return a.pontos > b.pontos end
+			return a.nome < b.nome
+		end)
+		local top = { }
+		for i = 1, m_min(#itens, tonumber(args.quantos) or 400) do
+			top[i] = itens[i]
+		end
+		t_insert(r, {
+			gema = t.pos,
+			atual = atual and atual.gemData and { nome = atual.gemData.name, cor = atual.color, nivel = atual.level, qualidade = atual.quality or 0 } or nil,
+			ativa = atual and atual.gemData and not atual.gemData.grantedEffect.support or nil,
+			sugestoes = top,
+		})
+	end
+	evento({ tipo = "progresso_gemas", feitos = total, total = total })
+	return { grupo = tonumber(args.grupo), posicoes = r, testados = total }
+end
+
 function M.otimizar(build, args, avancarQuadros)
 	return comNivelFixo(build, args, avancarQuadros, otimizarComNivelFixo)
 end

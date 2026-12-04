@@ -250,6 +250,42 @@ function M.gemas(build)
 			end
 			g.parte = efeito.srcInstance.skillPart or 1
 		end
+		-- Os outros campos da barra lateral do PoB: estágios, minas ativas, lacaio e skill do lacaio
+		if efeito then
+			local inst, flags, dados = efeito.srcInstance, principal.skillFlags or { }, principal.skillData or { }
+			local parteSel = efeito.grantedEffect.parts and #efeito.grantedEffect.parts > 1 and efeito.grantedEffect.parts[g.parte or 1]
+			if parteSel and parteSel.stages then
+				g.estagios = inst.skillStageCount or dados.stagesMax or parteSel.stagesMin or 1
+			elseif flags.multiStage then
+				g.estagios = inst.skillStageCount or dados.stagesMax or dados.stagesMin or 1
+			end
+			if flags.mine then
+				g.minas = inst.skillMineCount or ""
+			end
+			if not flags.disable and (efeito.grantedEffect.minionList or (principal.minionList and principal.minionList[1])) then
+				g.lacaios = { }
+				if efeito.grantedEffect.minionHasItemSet then
+					for _, id in ipairs(build.itemsTab.itemSetOrderList) do
+						local set = build.itemsTab.itemSets[id]
+						t_insert(g.lacaios, { id = "set:" .. id, nome = set and set.title or "Default Item Set" })
+					end
+					g.lacaio = "set:" .. tostring(inst.skillMinionItemSet or 1)
+				else
+					for _, id in ipairs(principal.minionList or { }) do
+						local d = build.data.minions[id]
+						t_insert(g.lacaios, { id = id, nome = d and d.name or id })
+					end
+					g.lacaio = inst.skillMinion or (g.lacaios[1] and g.lacaios[1].id)
+				end
+				if principal.minion then
+					g.skillsLacaio = { }
+					for _, ms in ipairs(principal.minion.activeSkillList or { }) do
+						t_insert(g.skillsLacaio, ms.activeEffect.grantedEffect.name)
+					end
+					g.skillLacaio = inst.skillMinionSkill or 1
+				end
+			end
+		end
 		for _, gema in ipairs(grupo.gemList) do
 			local efeitoGema = gema.grantedEffect or (gema.gemData and gema.gemData.grantedEffect)
 			t_insert(g.gemas, {
@@ -313,16 +349,126 @@ function M.definirGema(build, indice, posicao, nivel, qualidade, ativa)
 	build.buildFlag = true
 end
 
-function M.definirPrincipal(build, indice, skill, parte)
+M.grupoDoIndice = grupoDoIndice
+
+-- Nível de uma gema no padrão escolhido: 20 = o máximo normal dela (5 nas Awakened, 3 nas excepcionais), 21 = um acima.
+-- "atual" mantém o nível de agora (ou o padrão do PoB numa gema nova)
+function M.nivelNoPadrao(build, gemData, nivel, atual)
+	if nivel == nil or nivel == "atual" or nivel == "" then
+		return atual or build.skillsTab:ProcessGemLevel(gemData)
+	end
+	local natural = gemData.naturalMaxLevel or 20
+	return math.max(1, math.min(natural + (tonumber(nivel) or 20) - 20, #gemData.grantedEffect.levels))
+end
+
+function M.qualidadeNoPadrao(qualidade, atual)
+	if qualidade == nil or qualidade == "atual" or qualidade == "" then
+		return atual or 0
+	end
+	return math.max(0, math.min(23, tonumber(qualidade) or 0))
+end
+
+-- Gemas que podem ir na posição: suportes que o PoB aceita para as skills do grupo (canSupport do GemSelectControl),
+-- sem as que já estão nele. Posição com gema ativa só troca nível e qualidade
+function M.gemasCandidatas(build, indice, posicao)
+	local grupo = grupoDoIndice(build, indice)
+	local pos = tonumber(posicao)
+	local atual = grupo.gemList[pos]
+	local r = { }
+	if atual and atual.gemData and not atual.gemData.grantedEffect.support then
+		return r, atual
+	end
+	local noGrupo = { }
+	for i, g in ipairs(grupo.gemList) do
+		if g.gemData and i ~= pos then
+			noGrupo[g.gemData.grantedEffect.name] = true
+		end
+	end
+	local skills = grupo.displaySkillList or { }
+	for _, gd in pairs(build.data.gems) do
+		local ge = gd.grantedEffect
+		if ge.support and not ge.hideFromGemList and not ge.imbuedOnly and not ge.unsupported and not ge.legacy
+			and not noGrupo[ge.name] and not (atual and atual.gemData == gd) then
+			for _, sk in ipairs(skills) do
+				if calcLib.canGrantedEffectSupportActiveSkill(ge, sk) then
+					t_insert(r, gd)
+					break
+				end
+			end
+		end
+	end
+	table.sort(r, function(a, b) return a.name < b.name end)
+	return r, atual
+end
+
+-- Troca (ou acrescenta, na posição seguinte à última) a gema como o campo de nome da aba Skills do PoB; gemId vazio tira a gema
+function M.trocarGema(build, indice, posicao, gemId, nivel, qualidade)
+	local grupo = grupoDoIndice(build, indice)
+	if grupo.source then
+		error("Gemas que vêm de um item não podem ser mudadas aqui", 0)
+	end
+	local pos = tonumber(posicao)
+	local lista = grupo.gemList
+	if not gemId or gemId == "" then
+		if lista[pos] then
+			table.remove(lista, pos)
+		end
+	else
+		local gd = build.data.gems[gemId]
+		if not gd then
+			error("Gema desconhecida: " .. tostring(gemId), 0)
+		end
+		local g = lista[pos]
+		local velha = g
+		if not g then
+			pos = #lista + 1
+			g = { count = 1, enabled = true, enableGlobal1 = true, enableGlobal2 = true }
+			lista[pos] = g
+		end
+		g.gemId, g.skillId, g.nameSpec, g.enabled = gd.id, nil, gd.name, true
+		build.skillsTab:ProcessSocketGroup(grupo)
+		g.level = M.nivelNoPadrao(build, gd, nivel, nil)
+		g.naturalMaxLevel = gd.naturalMaxLevel
+		g.quality = M.qualidadeNoPadrao(qualidade, velha and velha.quality or build.skillsTab.defaultGemQuality or 0)
+	end
+	build.skillsTab:ProcessSocketGroup(grupo)
+	if build.skillsTab.AddUndoState then
+		build.skillsTab:AddUndoState()
+	end
+	build.modFlag = true
+	build.buildFlag = true
+end
+
+-- extra: estagios, minas, lacaio, skillLacaio (os mesmos campos que a barra lateral do PoB grava na gema)
+function M.definirPrincipal(build, indice, skill, parte, extra)
 	local grupo = grupoDoIndice(build, indice)
 	build.mainSocketGroup = tonumber(indice)
 	if skill then
 		grupo.mainActiveSkill = tonumber(skill)
 	end
-	if parte then
-		local s = grupo.displaySkillList and grupo.displaySkillList[grupo.mainActiveSkill or 1]
-		if s then
-			s.activeEffect.srcInstance.skillPart = tonumber(parte)
+	local s = grupo.displaySkillList and grupo.displaySkillList[grupo.mainActiveSkill or 1]
+	local inst = s and s.activeEffect.srcInstance
+	if inst then
+		if parte then
+			inst.skillPart = tonumber(parte)
+		end
+		extra = extra or { }
+		if extra.estagios ~= nil then
+			inst.skillStageCount = tonumber(extra.estagios)
+		end
+		if extra.minas ~= nil then
+			inst.skillMineCount = tonumber(extra.minas)
+		end
+		if extra.lacaio ~= nil then
+			local set = tostring(extra.lacaio):match("^set:(.+)$")
+			if set then
+				inst.skillMinionItemSet = tonumber(set) or set
+			else
+				inst.skillMinion = extra.lacaio
+			end
+		end
+		if extra.skillLacaio ~= nil then
+			inst.skillMinionSkill = tonumber(extra.skillLacaio)
 		end
 	end
 	build.modFlag = true

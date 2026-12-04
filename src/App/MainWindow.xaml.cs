@@ -506,6 +506,7 @@ public partial class MainWindow : Window
         _painelOriginal = resumo["painel"] as JsonArray;
         _calculosSujos = true;
         _anoints = null;
+            _sugGemas = null;
         MostrarResumo(resumo);
         SecaoBuild.Visibility = Visibility.Collapsed;
         ReiniciarPassos();
@@ -627,6 +628,7 @@ public partial class MainWindow : Window
             _painelOriginal = resumo["painel"] as JsonArray;
             _calculosSujos = true;
             _anoints = null;
+            _sugGemas = null;
             _comparacoes.Clear();
             MostrarResumo(resumo);
             // Tempo de cada clique no Registro: dá para comparar entre PCs
@@ -872,6 +874,12 @@ public partial class MainWindow : Window
                 if (linhas.Count > 0 && !linhas[^1].Sep) linhas.Add(new StatLinha("", "", "", apagado, true, false, null));
                 continue;
             }
+            // Linha de informação do PoB (parte da skill, de onde vem, mensagem da skill): só texto
+            if ((string?)l["nota"] is { } nota)
+            {
+                linhas.Add(new StatLinha(nota, "", "", apagado, false, false, null));
+                continue;
+            }
             if ((string?)l["titulo"] is { } titulo)
             {
                 linhas.Add(new StatLinha("^xE0E070" + T(titulo == "minion" ? "lacaio" : "jogador"), "", "", apagado, false, false, null));
@@ -1021,6 +1029,8 @@ public partial class MainWindow : Window
                 _arvoreAlterada = false;
             }
             Status(T(reiniciar ? "stReiniciando" : "stProcurando"));
+            // Full DPS sem nenhum grupo marcado no PoB vale zero: o motor usa o DPS da skill principal no lugar
+            if (_objetivo == "fulldps" && _resumo is { } rs && ((double?)rs["stats"]?["fulldps"] ?? 0) <= 0) Registrar(T("fullDpsVazio"));
             MensagemArvore(reiniciar ? "msgReiniciando" : "msgProcurando");
             var args = new JsonObject
             {
@@ -1049,6 +1059,7 @@ public partial class MainWindow : Window
             }
             _calculosSujos = true;
             _anoints = null;
+            _sugGemas = null;
             Arvore.DefinirTestando([]);
             await RecarregarArvoreAsync(enquadrar: false);
             Ocupado(false);
@@ -1119,6 +1130,12 @@ public partial class MainWindow : Window
     {
         switch ((string?)e["tipo"])
         {
+            case "progresso_gemas":
+                if (_textoSugGemas is not null) _textoSugGemas.Text = T("testandoGemas", e["feitos"], e["total"]);
+                Progresso.IsIndeterminate = false;
+                Progresso.Maximum = Math.Max(1, (double?)e["total"] ?? 1);
+                Progresso.Value = (double?)e["feitos"] ?? 0;
+                break;
             case "progresso_anoint":
                 if (_textoAnoint is not null) _textoAnoint.Text = T("testandoAnoint", e["feitos"], e["total"]);
                 Progresso.IsIndeterminate = false;
@@ -1720,6 +1737,7 @@ public partial class MainWindow : Window
                 _painelOriginal = resumo["painel"] as JsonArray;
                 _calculosSujos = true;
                 _anoints = null;
+            _sugGemas = null;
                 MostrarResumo(resumo);
                 // Passo atual já marcado: a seleção não dispara voo de câmera
                 _passos[0] = PassoOriginal();

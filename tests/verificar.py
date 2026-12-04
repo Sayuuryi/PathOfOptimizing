@@ -212,12 +212,12 @@ def main():
                 "dps": [saida_orig.get("CombinedDPS"), saida_reaberta.get("CombinedDPS")],
                 "reconciliacaoB_fora": foraB, "falhas_integridade": falhas,
                 "segunda_rodada_trocas": len(r2["trocas"]),
-                "segunda_rodada_ganho_extra_pct": (extra / r2["antes"][{"CombinedDPS": "dps", "TotalEHP": "ehp", "FullDPS": "fulldps", "SecondMinimalMaximumHitTaken": "maxhit"}[chave]] - 1) * 100,
+                "segunda_rodada_ganho_extra_pct": (extra / base2 - 1) * 100 if (base2 := r2["antes"][{"CombinedDPS": "dps", "TotalEHP": "ehp", "FullDPS": "fulldps", "SecondMinimalMaximumHitTaken": "maxhit"}[chave]]) else 0,
             }
             item["otimizacoes"].append(res)
             with open(os.path.join(args.saida, f"{nome} - {objetivo}.xml"), "w", encoding="utf-8") as f:
                 f.write(xml_otim)
-            print(f"  {objetivo}: {res['trocas']} trocas em {res['tempo_s']} s, {chave} {res['ganho_pct']:+.1f}%"
+            print(f"  {objetivo}: {res['trocas']} trocas em {res['tempo_s']} s, {chave} {(res['ganho_pct'] or 0):+.1f}%"
                   f" | B fora de 0,1%: {len(foraB)} | integridade: {'OK' if not falhas else falhas}"
                   f" | 2ª rodada: {res['segunda_rodada_trocas']} trocas, {res['segunda_rodada_ganho_extra_pct']:+.2f}%", flush=True)
             for l in foraB:
