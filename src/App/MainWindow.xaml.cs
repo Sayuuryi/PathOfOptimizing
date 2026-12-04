@@ -271,6 +271,7 @@ public partial class MainWindow : Window
         BotaoOtimizar.IsEnabled = (otimizando && !_modoReinicio) || livre;
         BotaoReiniciar.SetResourceReference(ContentControl.ContentProperty, otimizando && _modoReinicio ? "t.parar" : "t.reinicializar");
         BotaoReiniciar.IsEnabled = (otimizando && _modoReinicio) || livre;
+        BotaoAnoint.IsEnabled = livre;
         Progresso.Visibility = ocupado ? Visibility.Visible : Visibility.Hidden;
         Progresso.IsIndeterminate = ocupado;
         BotaoCopiar.IsEnabled = BotaoRestaurar.IsEnabled = !ocupado && _arvoreAlterada;
@@ -475,6 +476,7 @@ public partial class MainWindow : Window
             if (!mesmaBuild) _configNaoSalva = false;
             _caminhoBuild = caminho ?? (mesmaBuild ? _caminhoBuild : null);
             _xmlOriginal = xml;
+            _xmlPendente = false;
             _nomeBuild = nome;
             await DepoisDeCarregarAsync(resumo!);
             ok = true;
@@ -503,6 +505,7 @@ public partial class MainWindow : Window
         _statsOriginais = resumo["stats"];
         _painelOriginal = resumo["painel"] as JsonArray;
         _calculosSujos = true;
+        _anoints = null;
         MostrarResumo(resumo);
         SecaoBuild.Visibility = Visibility.Collapsed;
         ReiniciarPassos();
@@ -517,6 +520,8 @@ public partial class MainWindow : Window
 
     // Edição à mão, como no PoB: a árvore muda e aparece na hora; o cálculo vem logo depois sem travar o próximo clique
     private bool _editandoArvore;
+    private readonly System.Diagnostics.Stopwatch _tempoClique = new();
+    private double _msArvore;
     private int _versaoEdicao;
 
     private async Task EditarNodoAsync(int id)
@@ -524,6 +529,7 @@ public partial class MainWindow : Window
         if (_ocupado || _editandoArvore || _xmlOriginal is null) return;
         if (_arvoreAlterada && !Controles.Pergunta.Confirmar(this, T("editarOtimizadaTitulo"), T("editarOtimizadaTexto"), T("editar"), T("cancelar"))) return;
         _editandoArvore = true;
+        _tempoClique.Restart();
         try
         {
             JsonNode? efeito = null;
@@ -606,6 +612,7 @@ public partial class MainWindow : Window
         ReiniciarPassos();
         var chave = CenaDoPasso(_passos[0]).Chave;
         if (r["desenho"] is { } d) await Arvore.GuardarCenaAsync(chave, d, mostrar: true);
+        _msArvore = _tempoClique.Elapsed.TotalMilliseconds;
         _ = RecalcularAsync(versao);
     }
 
@@ -619,8 +626,12 @@ public partial class MainWindow : Window
             _statsOriginais = resumo["stats"];
             _painelOriginal = resumo["painel"] as JsonArray;
             _calculosSujos = true;
+            _anoints = null;
             _comparacoes.Clear();
             MostrarResumo(resumo);
+            // Tempo de cada clique no Registro: dá para comparar entre PCs
+            if (_tempoClique.IsRunning) Registrar(T("tempoClique", _msArvore.ToString("F0"), _tempoClique.Elapsed.TotalMilliseconds.ToString("F0")));
+            _tempoClique.Reset();
             ReiniciarPassos();
             await MostrarPassoAsync(_passos[0], animar: false, forcar: true, mover: false);
             ListaPassos.SelectedIndex = 0;
@@ -628,9 +639,11 @@ public partial class MainWindow : Window
             var usados = (int?)resumo["pontosUsados"] ?? 0;
             var maximo = (int?)resumo["pontosMaximos"] ?? 0;
             if (usados > maximo && maximo > 0) Status(T("pontosDemais", usados, maximo));
-            // A build aberta passa a ser a editada (salvar e comparar partem dela)
-            _xmlOriginal = (string?)(await _motor.EnviarAsync("exportar_xml"))?["xml"] ?? _xmlOriginal;
+            // O resto (XML da build, Cálculos, Itens/Gemas) espera os cliques pararem, para não atrasar o próximo
+            _xmlPendente = true;
+            await Task.Delay(400);
             if (versao != _versaoEdicao) return;
+            await SincronizarXmlAsync();
             if (AbaCalculos.IsChecked == true) await CarregarCalculosAsync();
             await AtualizarEquipamentoAsync(forcar: true);
         }
@@ -638,6 +651,16 @@ public partial class MainWindow : Window
         {
             MostrarErro(ex, T("erroEditar"));
         }
+    }
+
+    // Build aberta depois de edições à mão: o XML é tirado do motor só quando alguém precisa dele
+    private bool _xmlPendente;
+
+    private async Task SincronizarXmlAsync()
+    {
+        if (!_xmlPendente) return;
+        _xmlPendente = false;
+        _xmlOriginal = (string?)(await _motor.EnviarAsync("exportar_xml"))?["xml"] ?? _xmlOriginal;
     }
 
     // Nodos protegidos (clique direito na árvore), guardados por build nas preferências
@@ -985,6 +1008,7 @@ public partial class MainWindow : Window
         AbaGuia.IsChecked = true;
         try
         {
+            await SincronizarXmlAsync();
             if (_arvoreAlterada)
             {
                 Status(T("stVoltando"));
@@ -1019,6 +1043,7 @@ public partial class MainWindow : Window
                 ReiniciarPassos();
             }
             _calculosSujos = true;
+            _anoints = null;
             Arvore.DefinirTestando([]);
             await RecarregarArvoreAsync(enquadrar: false);
             Ocupado(false);
@@ -1089,6 +1114,12 @@ public partial class MainWindow : Window
     {
         switch ((string?)e["tipo"])
         {
+            case "progresso_anoint":
+                if (_textoAnoint is not null) _textoAnoint.Text = T("testandoAnoint", e["feitos"], e["total"]);
+                Progresso.IsIndeterminate = false;
+                Progresso.Maximum = Math.Max(1, (double?)e["total"] ?? 1);
+                Progresso.Value = (double?)e["feitos"] ?? 0;
+                break;
             case "progresso":
                 var feitos = (double?)e["feitos"] ?? 0;
                 var total = Math.Max(1, (double?)e["total"] ?? 1);
@@ -1666,6 +1697,7 @@ public partial class MainWindow : Window
         Ocupado(true);
         try
         {
+            await SincronizarXmlAsync();
             var tinhaGuia = _arvoreAlterada;
             if (tinhaGuia) await _motor.EnviarAsync("carregar_xml", new JsonObject { ["xml"] = _xmlOriginal, ["nome"] = _nomeBuild });
             var resumo = await _motor.EnviarAsync(comando, args);
@@ -1682,6 +1714,7 @@ public partial class MainWindow : Window
                 _statsOriginais = resumo!["stats"];
                 _painelOriginal = resumo["painel"] as JsonArray;
                 _calculosSujos = true;
+                _anoints = null;
                 MostrarResumo(resumo);
                 // Passo atual já marcado: a seleção não dispara voo de câmera
                 _passos[0] = PassoOriginal();
@@ -1939,6 +1972,7 @@ public partial class MainWindow : Window
     private async void Restaurar_Click(object sender, RoutedEventArgs e)
     {
         if (_xmlOriginal is null) return;
+        await SincronizarXmlAsync();
         await CarregarXmlAsync(_xmlOriginal, _nomeBuild, alertar: false);
     }
 }

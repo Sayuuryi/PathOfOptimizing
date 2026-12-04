@@ -538,6 +538,22 @@ function comandos.dica_item(args)
 	return { linhas = equipamento.dicaItem(buildAtual(), args.item, args.slot) }
 end
 
+function comandos.sugerir_anoint(args)
+	local build = buildAtual()
+	local ok, r = pcall(otimizador.sugerirAnoints, build, args, equipamento)
+	if not ok then
+		if type(r) == "table" and r.cancelado then
+			return { cancelado = true, sugestoes = { } }
+		end
+		error(r, 0)
+	end
+	return r
+end
+
+function comandos.dica_anoint(args)
+	return { linhas = equipamento.dicaAnoint(buildAtual(), args.nodo) }
+end
+
 function comandos.dica_grupo(args)
 	return { linhas = equipamento.dicaGrupo(buildAtual(), args.grupo) }
 end
@@ -552,6 +568,7 @@ local mudancas = {
 	gema = function(b, a) equipamento.definirGema(b, a.grupo, a.gema, a.nivel, a.qualidade, a.ativa) end,
 	principal = function(b, a) equipamento.definirPrincipal(b, a.grupo, a.skill, a.parte) end,
 	conjunto_skills = function(b, a) equipamento.conjuntoSkills(b, a.id) end,
+	anoint = function(b, a) equipamento.anointar(b, a.nodo) end,
 }
 
 function comandos.mudar_equipamento(args)

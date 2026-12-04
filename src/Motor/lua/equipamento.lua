@@ -333,4 +333,91 @@ function M.conjuntoSkills(build, id)
 	build.skillsTab:SetActiveSkillSet(tonumber(id))
 end
 
+-- Anoint: amuleto equipado (ou outro item que aceite óleo, pela mesma regra do PoB)
+local function podeAnointar(item)
+	return item and item.base and not item.base.cannotBeAnointed and (item.canBeAnointed or item.base.type == "Amulet")
+end
+
+function M.amuletoAnointavel(build)
+	local tab = build.itemsTab
+	local slot = tab.slots["Amulet"]
+	local item = slot and tab.items[slot.selItemId or 0]
+	if not podeAnointar(item) then
+		return nil
+	end
+	return item
+end
+
+-- Cópia do item com o anoint trocado, igual ao ItemsTab:anointItem do PoB (primeiro encantamento)
+function M.copiaAnointada(item, node)
+	local novo = new("Item"):Item(item:BuildRaw())
+	novo.id = item.id
+	if #novo.enchantModLines >= 1 then
+		table.remove(novo.enchantModLines, 1)
+	end
+	if node then
+		local linha = novo.base.subType == "Blightcore" and ("1 Added Passive Skill is " .. node.dn) or ("Allocates " .. node.dn)
+		t_insert(novo.enchantModLines, 1, { crafted = true, line = linha })
+	end
+	novo:BuildAndParseRaw()
+	return novo
+end
+
+-- Notables que aceitam óleo e não estão alocados (alocado não muda nada, como o PoB avisa)
+function M.notablesAnointaveis(build)
+	local lista = { }
+	for _, node in pairs(build.spec.tree.nodes) do
+		if node.recipe and #node.recipe >= 1 and node.modKey ~= "" and not build.spec.allocNodes[node.id] then
+			t_insert(lista, node)
+		end
+	end
+	table.sort(lista, function(a, b) return a.dn < b.dn end)
+	return lista
+end
+
+function M.anointAtual(item)
+	for _, l in ipairs(item.enchantModLines or { }) do
+		local nome = l.line and l.line:match("^Allocates (.+)$")
+		if nome then
+			return nome
+		end
+	end
+end
+
+-- "Anointing X will give you:" do PoB, com o texto do notable antes
+function M.dicaAnoint(build, nodeId)
+	local item = M.amuletoAnointavel(build)
+	local node = build.spec.tree.nodes[tonumber(nodeId)]
+	if not item or not node then
+		return { }
+	end
+	return dicaDoPob(function(dica)
+		dica:AddLine(16, "^xFFD24A" .. node.dn)
+		for _, l in ipairs(node.sd or { }) do
+			dica:AddLine(14, "^x8888FF" .. l)
+		end
+		dica:AddSeparator()
+		local calcFunc = build.calcsTab:GetMiscCalculator()
+		local antes = calcFunc({ repSlotName = "Amulet", repItem = item })
+		local depois = calcFunc({ repSlotName = "Amulet", repItem = M.copiaAnointada(item, node) })
+		if build:AddStatComparesToTooltip(dica, antes, depois, "^7Anointing " .. node.dn .. " will give you: ") == 0 then
+			dica:AddLine(14, "^7Anointing " .. node.dn .. " changes nothing.")
+		end
+	end)
+end
+
+-- Mesmo "Anoint" + salvar do PoB: o item é trocado pela cópia anointada com o mesmo id
+function M.anointar(build, nodeId)
+	local tab = build.itemsTab
+	local item = M.amuletoAnointavel(build)
+	if not item then
+		error("Não há amuleto que aceite anoint equipado", 0)
+	end
+	local node = (tonumber(nodeId) or 0) ~= 0 and build.spec.tree.nodes[tonumber(nodeId)] or nil
+	tab:AddItem(M.copiaAnointada(item, node), true)
+	tab:PopulateSlots()
+	tab:AddUndoState()
+	build.buildFlag = true
+end
+
 return M

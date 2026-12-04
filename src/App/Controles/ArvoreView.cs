@@ -116,6 +116,14 @@ public sealed partial class ArvoreView : FrameworkElement
     private readonly DrawingVisual _camadaDica = new();
     private bool _redesenharNoQuadro;
 
+    // Câmera com que a camada da árvore foi desenhada; zoom e arraste só transformam essa imagem até o redesenho nítido
+    private double _escalaGravada = 1;
+    private Vector _deslocGravado;
+    private Rect _mundoGravado = Rect.Empty;
+    private readonly DispatcherTimer _nitidez;
+    // Sobra desenhada em volta da tela (fração da tela de cada lado) para o arraste não mostrar borda vazia
+    private const double Sobra = 0.35;
+
     private FormattedText? _textoAviso;
     private List<FormattedText> _textosDica = new();
     private string _mensagem = "Carregue uma build para ver a árvore.";
@@ -140,6 +148,14 @@ public sealed partial class ArvoreView : FrameworkElement
         ClipToBounds = true;
         Focusable = true;
         RenderOptions.SetBitmapScalingMode(_camadaArvore, BitmapScalingMode.HighQuality);
+        // A placa de vídeo guarda a árvore desenhada como imagem: mover e ampliar não desenha tudo de novo
+        _camadaArvore.CacheMode = new BitmapCache { EnableClearType = false, SnapsToDevicePixels = false, RenderAtScale = 1 };
+        _nitidez = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromMilliseconds(110) };
+        _nitidez.Tick += (_, _) =>
+        {
+            _nitidez.Stop();
+            DesenharCamadaArvore();
+        };
         AddVisualChild(_camadaArvore);
         AddVisualChild(_camadaDica);
     }
@@ -379,9 +395,15 @@ public sealed partial class ArvoreView : FrameworkElement
     // Fundo repetido (como o PoB cobre a janela) e só o que está visível; custo limitado em qualquer zoom
     private void DesenharCamadaArvore()
     {
+        _nitidez.Stop();
+        _escalaGravada = _escala;
+        _deslocGravado = _deslocamento;
+        _camadaArvore.Transform = null;
         using var dc = _camadaArvore.RenderOpen();
+        var (largura, altura) = (Math.Max(ActualWidth, 1), Math.Max(ActualHeight, 1));
+        var tela = new Rect(-largura * Sobra, -altura * Sobra, largura * (1 + 2 * Sobra), altura * (1 + 2 * Sobra));
+        _mundoGravado = new Rect(ParaMundo(tela.TopLeft), ParaMundo(tela.BottomRight));
         if (_cena is not { } cena) return;
-        var tela = new Rect(0, 0, Math.Max(ActualWidth, 1), Math.Max(ActualHeight, 1));
         if (cena.Fundo is not null)
         {
             var t = cena.FundoTile;
@@ -403,7 +425,7 @@ public sealed partial class ArvoreView : FrameworkElement
         }
         else
         {
-            var visivel = new Rect(-_deslocamento.X / _escala, -_deslocamento.Y / _escala, tela.Width / _escala, tela.Height / _escala);
+            var visivel = _mundoGravado;
             dc.PushTransform(new MatrixTransform(_escala, 0, 0, _escala, _deslocamento.X, _deslocamento.Y));
             foreach (var p in cena.Pedacos)
                 if (p.Limites.IntersectsWith(visivel)) dc.DrawDrawing(p.Desenho);
@@ -547,11 +569,27 @@ public sealed partial class ArvoreView : FrameworkElement
     {
         _escala = escala;
         _deslocamento = new Vector(ActualWidth / 2 - centro.X * escala, ActualHeight / 2 - centro.Y * escala);
-        DesenharCamadaArvore();
+        MoverCamera();
         if (_sobMouse is not null) DesenharDica();
     }
 
-    // Zoom e arraste pedem no máximo um redesenho por quadro da tela
+    // Zoom e arraste: a imagem já desenhada é ampliada ou movida na hora; o desenho nítido vem quando o movimento para
+    // (ou já, se a tela saiu do que foi desenhado ou a ampliação ficou grande demais)
+    private void MoverCamera()
+    {
+        var s = _escala / _escalaGravada;
+        var visivel = new Rect(ParaMundo(new Point(0, 0)), ParaMundo(new Point(ActualWidth, ActualHeight)));
+        if (_redesenharNoQuadro || s < 0.6 || s > 2.5 || !_mundoGravado.Contains(visivel))
+        {
+            PedirRedesenho();
+            return;
+        }
+        _camadaArvore.Transform = new MatrixTransform(s, 0, 0, s, _deslocamento.X - _deslocGravado.X * s, _deslocamento.Y - _deslocGravado.Y * s);
+        _nitidez.Stop();
+        _nitidez.Start();
+    }
+
+    // Mudança no conteúdo pede no máximo um redesenho por quadro da tela
     private void PedirRedesenho()
     {
         if (_redesenharNoQuadro) return;
@@ -860,7 +898,7 @@ public sealed partial class ArvoreView : FrameworkElement
         var fator = e.Delta > 0 ? 1.2 : 1 / 1.2;
         _escala = Math.Clamp(_escala * fator, 0.01, 1.5);
         _deslocamento = new Vector(p.X - mundo.X * _escala, p.Y - mundo.Y * _escala);
-        PedirRedesenho();
+        MoverCamera();
         e.Handled = true;
     }
 
@@ -894,7 +932,7 @@ public sealed partial class ArvoreView : FrameworkElement
         if (_arrasteInicio is { } inicio)
         {
             _deslocamento = _deslocamentoInicio + (_posMouse - inicio);
-            PedirRedesenho();
+            MoverCamera();
             return;
         }
         // Só conta como "em cima" dentro do nodo (mínimo de 6 px na tela quando a árvore está pequena)

@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Text.Json;
 using System.Windows;
 
@@ -119,6 +119,22 @@ public static class Textos
         ["pontosDemais"] = ("Atenção: {0} pontos usados de {1}.", "Warning: {0} points used out of {1}."),
         ["edicaoDesfeita"] = ("Desfeito (Ctrl+Y refaz).", "Undone (Ctrl+Y redoes)."),
         ["edicaoRefeita"] = ("Refeito.", "Redone."),
+        ["sugerirAnoint"] = ("Sugerir anoint", "Suggest anoint"),
+        ["sugerirAnointDica"] = ("Testa cada notable que aceita óleo no seu amuleto e mostra os melhores para o objetivo escolhido (o mesmo cálculo do Anoint do PoB).", "Tests every notable that takes oils on your amulet and shows the best ones for the chosen goal (the same calculation as PoB's Anoint)."),
+        ["sugerirAnointPara"] = ("Sugerir o melhor anoint para: {0}", "Suggest the best anoint for: {0}"),
+        ["anoint"] = ("Anoint", "Anoint"),
+        ["anointExplica"] = ("Testa cada notable com óleo no amuleto, comparando com o anoint atual. Passe o mouse num resultado para ver a comparação do PoB e clique para aplicar.", "Tests every oil notable on the amulet against the current anoint. Hover a result to see PoB's comparison and click to apply it."),
+        ["anointResultado"] = ("{0} notables testados. Anoint atual: {1}. Clique para aplicar.", "{0} notables tested. Current anoint: {1}. Click to apply."),
+        ["nenhumAnoint"] = ("nenhum", "none"),
+        ["anointAtualMarca"] = ("(atual)", "(current)"),
+        ["oleos"] = ("Óleos: {0}", "Oils: {0}"),
+        ["vidaCurto"] = ("Vida", "Life"),
+        ["anointDescricao"] = ("anoint {0}", "anoint {0}"),
+        ["removerAnoint"] = ("Tirar o anoint ({0})", "Remove the anoint ({0})"),
+        ["testandoAnoint"] = ("Testando anoints: {0} de {1}...", "Testing anoints: {0} of {1}..."),
+        ["anointPronto"] = ("Melhor anoint para o objetivo: {0}", "Best anoint for the goal: {0}"),
+        ["erroAnoint"] = ("Não foi possível sugerir anoints", "Could not suggest anoints"),
+        ["tempoClique"] = ("Clique na árvore: desenho em {0} ms, cálculo em {1} ms", "Tree click: drawing in {0} ms, calculation in {1} ms"),
         ["nadaDesfazer"] = ("Nada para desfazer na árvore.", "Nothing to undo on the tree."),
         ["nadaRefazer"] = ("Nada para refazer na árvore.", "Nothing to redo on the tree."),
         ["erroEditar"] = ("Não foi possível mudar o nodo", "Could not change the node"),

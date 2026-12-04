@@ -1586,6 +1586,68 @@ local function comNivelFixo(build, args, avancarQuadros, busca)
 	return resultado
 end
 
+-- Melhor anoint para o objetivo: mede cada notable no amuleto (como a ordenação por stat do Anoint do PoB)
+function M.sugerirAnoints(build, args, equip)
+	local item = equip.amuletoAnointavel(build)
+	if not item then
+		error("Não há amuleto que aceite anoint equipado", 0)
+	end
+	local pontuar = criarPontuacao(args.objetivo or "dps", tonumber(args.pesoDefesa))
+	local calcMisc = build.calcsTab:GetMiscCalculator()
+	-- Full DPS só é calculado quando o objetivo pede
+	local full = METRICAS[args.objetivo or "dps"] and METRICAS[args.objetivo or "dps"].fullDps or nil
+	local function calcFunc(o)
+		return calcMisc(o, full)
+	end
+	local saidaAtual = calcFunc({ repSlotName = "Amulet", repItem = item })
+	local base, statsBase = pontuar(saidaAtual), estatisticas(saidaAtual)
+	local lista = equip.notablesAnointaveis(build)
+	local atual = equip.anointAtual(item)
+	local metrica = METRICAS[args.objetivo or "dps"]
+	local peso = m_min(m_max(tonumber(args.pesoDefesa) or 0.5, 0), 1)
+	local valorBase = metrica and metrica.valor(saidaAtual) or 0
+	local function pctMetrica(saida)
+		return valorBase ~= 0 and (metrica.valor(saida) - valorBase) / m_abs(valorBase) * 100 or 0
+	end
+	local r = { }
+	local ultimo = 0
+	for i, node in ipairs(lista) do
+		if cancelado() then
+			error({ cancelado = true })
+		end
+		local saida = calcFunc({ repSlotName = "Amulet", repItem = equip.copiaAnointada(item, node) })
+		local st = estatisticas(saida)
+		local function pct(k)
+			return statsBase[k] ~= 0 and (st[k] - statsBase[k]) / math.abs(statsBase[k]) * 100 or 0
+		end
+		t_insert(r, {
+			id = node.id,
+			nome = node.dn,
+			oleos = node.recipe,
+			pontos = pontuar(saida) - base,
+			-- Ganho mostrado = % da métrica do objetivo (no equilibrado, a média ponderada de DPS e EHP)
+			ganho = metrica and pctMetrica(saida) or (pct("dps") * (1 - peso) + pct("ehp") * peso),
+			dps = pct("dps"),
+			ehp = pct("ehp"),
+			vida = pct("vida"),
+		})
+		local agora = GetTime()
+		if agora - ultimo > 120 then
+			ultimo = agora
+			evento({ tipo = "progresso_anoint", feitos = i, total = #lista })
+		end
+	end
+	t_sort(r, function(a, b)
+		if a.pontos ~= b.pontos then return a.pontos > b.pontos end
+		return a.nome < b.nome
+	end)
+	local top = { }
+	for i = 1, m_min(#r, tonumber(args.quantos) or 25) do
+		top[i] = r[i]
+	end
+	return { sugestoes = top, atual = atual, testados = #lista, amuleto = item.title ~= "" and item.title or item.name }
+end
+
 function M.otimizar(build, args, avancarQuadros)
 	return comNivelFixo(build, args, avancarQuadros, otimizarComNivelFixo)
 end

@@ -357,6 +357,95 @@ public partial class MainWindow
         }
         if (opcoes.Count == 0)
             DetalheItem.Children.Add(new TextBlock { Text = T("semOpcoes"), Foreground = Cinza, TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 4, 0, 0) });
+        if (slot == "Amulet" && atual != 0) MontarAnoints();
+    }
+
+    // Anoint do amuleto: o app testa cada notable com óleo e mostra os melhores para o objetivo
+    private JsonObject? _anoints;
+    private string? _objetivoAnoint;
+    private TextBlock? _textoAnoint;
+
+    private async void SugerirAnoint_Click(object sender, RoutedEventArgs e)
+    {
+        if (_ocupado || _xmlOriginal is null) return;
+        _slotEscolhido = "Amulet";
+        if (AbaItens.IsChecked != true) AbaItens.IsChecked = true;
+        else await AtualizarEquipamentoAsync(forcar: true);
+        await SugerirAnointAsync();
+    }
+
+    private void MontarAnoints()
+    {
+        var objetivo = (ComboObjetivo.SelectedItem as OpcaoObjetivo)?.Rotulo ?? _objetivo;
+        DetalheItem.Children.Add(Subtitulo(T("anoint")));
+        var atual = (string?)_anoints?["atual"];
+        var botao = new Button
+        {
+            Content = T("sugerirAnointPara", objetivo),
+            Height = 30,
+            Margin = new Thickness(0, 2, 0, 4),
+            IsEnabled = !_ocupado,
+        };
+        botao.Click += async (_, _) => await SugerirAnointAsync();
+        DetalheItem.Children.Add(botao);
+        _textoAnoint = new TextBlock { Foreground = Cinza, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 0, 4) };
+        DetalheItem.Children.Add(_textoAnoint);
+        if (_anoints is null || _objetivoAnoint != _objetivo)
+        {
+            _textoAnoint.Text = T("anointExplica");
+            return;
+        }
+        _textoAnoint.Text = T("anointResultado", _anoints["testados"], atual ?? T("nenhumAnoint"));
+        foreach (var x in (_anoints["sugestoes"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var id = (int?)x["id"] ?? 0;
+            var nome = (string?)x["nome"] ?? "?";
+            var ganho = (double?)x["ganho"] ?? 0;
+            var topo = new DockPanel();
+            var pct = Texto($"{ganho:+0.0;-0.0;0}%", 14, ganho > 0.05 ? Cores.Hex("#4CD964") : ganho < -0.05 ? Cores.Hex("#F05050") : Cinza, negrito: true);
+            DockPanel.SetDock(pct, Dock.Right);
+            topo.Children.Add(pct);
+            topo.Children.Add(Texto(nome + (nome == atual ? "  " + T("anointAtualMarca") : ""), 14, Cores.Hex("#FFD24A"), negrito: true));
+            var pilha = new StackPanel();
+            pilha.Children.Add(topo);
+            var oleos = string.Join(", ", (x["oleos"] as JsonArray ?? []).Select(o => ((string?)o ?? "").Replace("Oil", "")));
+            pilha.Children.Add(Texto(T("oleos", oleos), 12, Cinza));
+            pilha.Children.Add(Texto($"DPS {(double?)x["dps"] ?? 0:+0.0;-0.0;0}%   ·   EHP {(double?)x["ehp"] ?? 0:+0.0;-0.0;0}%   ·   {T("vidaCurto")} {(double?)x["vida"] ?? 0:+0.0;-0.0;0}%", 12, Cinza));
+            var cartao = Cartao(pilha, nome == atual, () => MudarEquipamento(new JsonObject { ["tipo"] = "anoint", ["nodo"] = id }, T("anointDescricao", nome)));
+            DicaDoPob(cartao, () => _motor.EnviarAsync("dica_anoint", new JsonObject { ["nodo"] = id }));
+            DetalheItem.Children.Add(cartao);
+        }
+        if (atual is not null)
+            DetalheItem.Children.Add(Cartao(Texto(T("removerAnoint", atual), 13, Cinza), false,
+                () => MudarEquipamento(new JsonObject { ["tipo"] = "anoint", ["nodo"] = 0 }, T("removerAnoint", atual))));
+    }
+
+    private async Task SugerirAnointAsync()
+    {
+        if (_ocupado || _xmlOriginal is null) return;
+        Ocupado(true);
+        if (_textoAnoint is not null) _textoAnoint.Text = T("carregando");
+        try
+        {
+            var r = await _motor.EnviarAsync("sugerir_anoint", new JsonObject
+            {
+                ["objetivo"] = _objetivo,
+                ["pesoDefesa"] = SliderPeso.Value,
+                ["quantos"] = 20,
+            });
+            _anoints = r as JsonObject;
+            _objetivoAnoint = _objetivo;
+            Status(T("anointPronto", (string?)r?["sugestoes"]?[0]?["nome"] ?? "?"));
+        }
+        catch (Exception ex) when (ex is MotorException or InvalidOperationException)
+        {
+            MostrarErro(ex, T("erroAnoint"));
+        }
+        finally
+        {
+            Ocupado(false);
+        }
+        await MostrarDetalheItemAsync();
     }
 
     private static string RotuloDoSlot(JsonObject s) => (string?)s["rotulo"] ?? (string?)s["slot"] ?? "";
