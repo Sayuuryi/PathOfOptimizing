@@ -50,6 +50,8 @@ public partial class MainWindow : Window
         PreencherEscalas();
         if (_prefs.LarguraEsquerda >= 320) ColunaEsquerda.Width = new GridLength(_prefs.LarguraEsquerda);
         SizeChanged += (_, _) => AplicarEscala();
+        // Trocar de monitor devolve o DPI real à janela: a escala é aplicada de novo
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(AplicarEscala);
         ChkProcurarAtualizacoes.IsChecked = _prefs.ProcurarAtualizacoes;
         TextoVersao.Text = T("versaoAtual", Atualizador.TextoAtual);
         TextoVersaoTopo.Text = "v" + Atualizador.TextoAtual;
@@ -83,7 +85,7 @@ public partial class MainWindow : Window
             if (Keyboard.Modifiers != ModifierKeys.Control) return;
             if (e.Key is Key.OemPlus or Key.Add) { MudarEscala(+0.1); e.Handled = true; }
             else if (e.Key is Key.OemMinus or Key.Subtract) { MudarEscala(-0.1); e.Handled = true; }
-            else if (e.Key is Key.D0 or Key.NumPad0) { DefinirEscala(0); e.Handled = true; }
+            else if (e.Key is Key.D0 or Key.NumPad0) { DefinirEscala(1); e.Handled = true; }
         };
         _iniciado = true;
     }
@@ -108,26 +110,29 @@ public partial class MainWindow : Window
     private void MarcarEscala()
     {
         _mudandoEscala = true;
-        ComboEscala.SelectedIndex = Array.FindIndex(Escalas, x => Math.Abs(x - _prefs.Escala) < 0.001);
+        ComboEscala.SelectedIndex = Array.FindIndex(Escalas, x => Math.Abs(x - _prefs.Tamanho) < 0.001);
         _mudandoEscala = false;
     }
 
     // Automático: a tela de 1500x920 é a base; janelas maiores crescem até 160%. Nunca passa do que cabe na janela
     private void AplicarEscala()
     {
-        if (ActualWidth <= 0) return;
+        if (ActualWidth <= 0 || PresentationSource.FromVisual(this)?.CompositionTarget is not { } alvo) return;
         var cabe = Math.Max(1, Math.Min(ActualWidth / 1180, ActualHeight / 720));
-        var e = _prefs.Escala > 0 ? _prefs.Escala : Math.Clamp(Math.Min(ActualWidth / 1500, ActualHeight / 920), 1, 1.6);
+        var e = _prefs.Tamanho > 0 ? _prefs.Tamanho : Math.Clamp(Math.Min(ActualWidth / 1500, ActualHeight / 920), 1, 1.6);
         e = Math.Floor(Math.Min(e, cabe) * 20) / 20;
-        if (Math.Abs(_escalaUi.ScaleX - e) < 0.001) return;
+        var dpi = alvo.TransformToDevice.M11 * e;
+        if (Math.Abs(_escalaUi.ScaleX - e) < 0.001 && Math.Abs(VisualTreeHelper.GetDpi(this).DpiScaleX - dpi) < 0.001) return;
         _escalaUi.ScaleX = _escalaUi.ScaleY = e;
-        Arvore.EscalaInterface = e;
+        // A janela passa a se ver com o DPI já ampliado: bordas e textos caem em pixels inteiros em vez de borrar
+        VisualTreeHelper.SetRootDpi(this, new DpiScale(dpi, dpi));
+        TextOptions.SetTextFormattingMode(Raiz, e == 1 ? TextFormattingMode.Display : TextFormattingMode.Ideal);
         Controles.Pergunta.Escala = e;
     }
 
     private void DefinirEscala(double escala)
     {
-        _prefs.Escala = escala;
+        _prefs.Tamanho = escala;
         _prefs.Salvar();
         MarcarEscala();
         AplicarEscala();
@@ -182,6 +187,9 @@ public partial class MainWindow : Window
         PainelGuia.Visibility = AbaGuia.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PainelLista.Visibility = AbaLista.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         PainelCalculos.Visibility = AbaCalculos.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PainelItens.Visibility = AbaItens.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        PainelGemas.Visibility = AbaGemas.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (AbaItens.IsChecked == true || AbaGemas.IsChecked == true) _ = AtualizarEquipamentoAsync(forcar: true);
         CaixaLog.Visibility = AbaRegistro.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (AbaRegistro.IsChecked == true) MostrarRegistro();
         if (AbaCalculos.IsChecked == true) _ = CarregarCalculosAsync();
@@ -255,6 +263,7 @@ public partial class MainWindow : Window
         _otimizando = otimizando;
         AbasFonte.IsEnabled = !ocupado;
         GradeConfig.IsEnabled = !ocupado;
+        ListaItens.IsEnabled = ListaGemas.IsEnabled = PainelItens.IsEnabled = !ocupado;
         var livre = !ocupado && _xmlOriginal is not null;
         BotaoOtimizar.SetResourceReference(ContentControl.ContentProperty, otimizando && !_modoReinicio ? "t.parar" : "t.otimizar");
         BotaoOtimizar.IsEnabled = (otimizando && !_modoReinicio) || livre;
@@ -501,6 +510,7 @@ public partial class MainWindow : Window
         MensagemArvore("msgArvoreAtual");
         Status(T("stCarregada", _nomeBuild));
         if (AbaCalculos.IsChecked == true) await CarregarCalculosAsync();
+        await AtualizarEquipamentoAsync(forcar: true);
     }
 
     // Nodos protegidos (clique direito na árvore), guardados por build nas preferências
@@ -913,9 +923,11 @@ public partial class MainWindow : Window
             if ((bool?)r["nivelFixoManual"] == true)
                 Registrar($"O nível ficou fixo em {(int?)r["nivel"]} (Manual) na build otimizada, para o PoB não reduzi-lo pelos pontos sobrando.");
             if (AbaCalculos.IsChecked == true) await CarregarCalculosAsync();
+        await AtualizarEquipamentoAsync(forcar: true);
         }
         catch (Exception ex)
         {
+            Arvore.DefinirMarcas([], []);
             MostrarErro(ex, T("erroOtimizar"));
         }
         finally
@@ -959,6 +971,13 @@ public partial class MainWindow : Window
                 _trocas.Add(passo.Troca!);
                 _passos.Add(passo);
                 Registrar((bool?)t["reinicio"] == true ? $"{T("arvoreRefeita")}: {passo.Troca!.Resumo}" : $"Troca {numero}: {passo.Troca!.Resumo}");
+                break;
+            case "parcial" when _otimizando && _modoReinicio:
+                // Árvore sendo refeita: anéis verdes no que entra e vermelhos no que sai, sem redesenhar a árvore
+                var sai = (e["sai"] as JsonArray ?? []).Select(x => (int)x!).ToList();
+                var entra = (e["entra"] as JsonArray ?? []).Select(x => (int)x!).ToList();
+                Arvore.DefinirMarcas(sai, entra);
+                Arvore.DefinirMensagem(T("msgAoVivo", entra.Count, sai.Count));
                 break;
             case "reinicio_desfeito":
                 Registrar(T("stReinicioSem", e["motivo"]));
@@ -1496,24 +1515,31 @@ public partial class MainWindow : Window
     }
 
     // Muda a opção no PoB carregado (o arquivo da build não é alterado) e recalcula tudo a partir dela
-    private async Task AplicarConfigAsync(string var, JsonNode? valor, string rotulo)
+    private Task AplicarConfigAsync(string var, JsonNode? valor, string rotulo)
     {
-        if (_montandoConfig || _ocupado || _xmlOriginal is null) return;
+        if (_montandoConfig) return Task.CompletedTask;
+        return AplicarMudancaAsync("definir_config", new JsonObject
+        {
+            ["mudancas"] = new JsonArray(new JsonObject { ["var"] = var, ["valor"] = valor }),
+        }, T("configAplicada", rotulo), "erroConfig", "configMudouOtimizada");
+    }
+
+    // Configuração, item ou gema mudados no PoB carregado: vira a nova build de partida e tudo é recalculado
+    private async Task AplicarMudancaAsync(string comando, JsonObject args, string textoFeito, string chaveErro, string chaveGuiaDesfeito)
+    {
+        if (_ocupado || _xmlOriginal is null) return;
         Ocupado(true);
         try
         {
             var tinhaGuia = _arvoreAlterada;
             if (tinhaGuia) await _motor.EnviarAsync("carregar_xml", new JsonObject { ["xml"] = _xmlOriginal, ["nome"] = _nomeBuild });
-            var resumo = await _motor.EnviarAsync("definir_config", new JsonObject
-            {
-                ["mudancas"] = new JsonArray(new JsonObject { ["var"] = var, ["valor"] = valor }),
-            });
+            var resumo = await _motor.EnviarAsync(comando, args);
             _xmlOriginal = (string?)(await _motor.EnviarAsync("exportar_xml"))?["xml"] ?? _xmlOriginal;
             _configNaoSalva = true;
             if (tinhaGuia)
             {
                 await DepoisDeCarregarAsync(resumo!);
-                MensagemArvore("configMudouOtimizada");
+                MensagemArvore(chaveGuiaDesfeito);
             }
             else
             {
@@ -1529,11 +1555,11 @@ public partial class MainWindow : Window
                 await RecarregarArvoreAsync(enquadrar: false, limparCenas: false);
                 AtualizarStatsDoPasso(_passos[0]);
             }
-            Status(T("configAplicada", rotulo));
+            Status(textoFeito);
         }
         catch (Exception ex)
         {
-            MostrarErro(ex, T("erroConfig"));
+            MostrarErro(ex, T(chaveErro));
         }
         finally
         {
@@ -1541,6 +1567,7 @@ public partial class MainWindow : Window
         }
         await VerificarConfigAsync(alertar: false);
         if (AbaCalculos.IsChecked == true) await CarregarCalculosAsync();
+        await AtualizarEquipamentoAsync(forcar: true);
     }
 
     // Atualização automática

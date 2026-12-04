@@ -33,12 +33,13 @@ It takes a few minutes and uses the same rules as the normal search. If no new t
 
 ## Features
 
-- **Optimized respec.** Rebuilds the whole tree from the class start around your gear and jewels and keeps it only if it beats your current one.
+- **Optimized respec.** Rebuilds the whole tree from the class start around your gear and jewels and keeps it only if it beats your current one. You can watch it live: green rings on what joins, red on what leaves.
 - **Tree guide.** Walk through the swaps one at a time. The tree is drawn by PoB itself, with red rings on what leaves and green rings on what joins. The arrow keys work too.
 - **Exact numbers.** Every swap and every node shows the real change, like `Effective Hit Pool +4,219 (+8.6%)`. Hovering a node gives the same "Allocating this node will give you" comparison PoB shows, made by PoB's own function.
 - **Protected nodes.** Right-click any node to lock it. Locks are saved per build.
 - **PoB sidebar stats.** The same stat list PoB shows, for each step, with the change from your original build next to every line.
 - **Calcs.** The sections of PoB's Calcs tab for the current tree.
+- **Items and gems.** See and change what PoB calculates with: swap items between the ones in your build, turn flasks on, switch item and skill sets, paste an item copied in game (Ctrl+C), change gem level and quality, turn gems and groups on or off, and pick the main skill and its part. The Gems tab shows how much of the hit is physical, fire, cold, lightning or chaos. Tooltips are PoB's own. Every change goes into the stats and the optimizations; your saved build is not touched.
 - **Configuration.** PoB's Configuration tab with the same options. The app lists the options your build uses that are off, with what each one would change (for example `Have you Blocked Recently?` → `Effective Hit Pool +2,017`), and warns you when the whole tab is empty.
 - **Jewels and clusters.** Hover a socket to see the jewel, its mods and how much it gives your build. Cluster nodes show which jewel they come from.
 - **Imports.** Your saved PoB builds, a PoB code or link (pobb.in, pastebin, poe.ninja, pob.codes, maxroll), or a character from your PoE account.

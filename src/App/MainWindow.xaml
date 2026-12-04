@@ -378,6 +378,8 @@
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
                     <RadioButton x:Name="AbaGuia" Style="{StaticResource Aba}" GroupName="resultado" Content="{DynamicResource t.abaGuia}" IsChecked="True" Checked="AbaResultado_Checked"/>
                     <RadioButton x:Name="AbaLista" Style="{StaticResource Aba}" GroupName="resultado" Content="{DynamicResource t.abaLista}" Checked="AbaResultado_Checked"/>
+                    <RadioButton x:Name="AbaItens" Style="{StaticResource Aba}" GroupName="resultado" Content="{DynamicResource t.abaItens}" Checked="AbaResultado_Checked"/>
+                    <RadioButton x:Name="AbaGemas" Style="{StaticResource Aba}" GroupName="resultado" Content="{DynamicResource t.abaGemas}" Checked="AbaResultado_Checked"/>
                     <RadioButton x:Name="AbaCalculos" Style="{StaticResource Aba}" GroupName="resultado" Content="{DynamicResource t.abaCalculos}" Checked="AbaResultado_Checked"/>
                     <RadioButton x:Name="AbaRegistro" Style="{StaticResource Aba}" GroupName="resultado" Content="{DynamicResource t.abaRegistro}" Checked="AbaResultado_Checked"/>
                 </StackPanel>
@@ -497,6 +499,25 @@
                         </ItemsControl>
                     </ScrollViewer>
                 </Grid>
+
+                <!-- Itens: os espaços de equipamento do PoB; trocar um item recalcula tudo -->
+                <DockPanel Grid.Row="1" x:Name="PainelItens" Visibility="Collapsed">
+                    <DockPanel DockPanel.Dock="Top" Margin="2,0,0,6">
+                        <Button DockPanel.Dock="Right" Content="{DynamicResource t.colarItem}" ToolTip="{DynamicResource t.colarItemDica}" Click="ColarItem_Click" Padding="10,2"/>
+                        <TextBlock Style="{StaticResource Dica}" Text="{DynamicResource t.itensDica}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    </DockPanel>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="ListaItens" MaxWidth="760" HorizontalAlignment="Stretch" Margin="0,0,8,0"/>
+                    </ScrollViewer>
+                </DockPanel>
+
+                <!-- Gemas: skill principal e grupos de gemas do PoB -->
+                <DockPanel Grid.Row="1" x:Name="PainelGemas" Visibility="Collapsed">
+                    <TextBlock DockPanel.Dock="Top" Style="{StaticResource Dica}" Text="{DynamicResource t.gemasDica}" TextWrapping="Wrap" Margin="2,0,0,6"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="ListaGemas" MaxWidth="760" HorizontalAlignment="Stretch" Margin="0,0,8,0"/>
+                    </ScrollViewer>
+                </DockPanel>
 
                 <!-- Cálculos: as seções da aba Calcs do PoB -->
                 <DockPanel Grid.Row="1" x:Name="PainelCalculos" Visibility="Collapsed">

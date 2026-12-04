@@ -90,18 +90,6 @@ public sealed partial class ArvoreView : FrameworkElement
     // Partes da área cobertas por painéis por cima da árvore; o enquadramento usa só o que sobra
     public Thickness Cobertura { get; set; }
 
-    // Escala da interface: a imagem de visão geral só serve enquanto não aparece ampliada além dela
-    private double _escalaInterface = 1;
-    public double EscalaInterface
-    {
-        get => _escalaInterface;
-        set
-        {
-            _escalaInterface = value;
-            DesenharCamadaArvore();
-        }
-    }
-
     // Setas do teclado pedem o passo anterior/próximo do guia
     public event Action<int>? PassoPedido;
 
@@ -325,7 +313,8 @@ public sealed partial class ArvoreView : FrameworkElement
             pincel.Freeze();
             dc.DrawRectangle(pincel, null, tela);
         }
-        var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX * _escalaInterface;
+        // O DPI já inclui a escala da interface: a imagem de visão geral só serve enquanto não aparece ampliada além dela
+        var dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
         if (_visaoGeral is not null && _escala * dpi <= EscalaVisaoGeral(cena.Limites) * 1.15)
         {
             var b = cena.Limites;

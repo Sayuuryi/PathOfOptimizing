@@ -394,6 +394,49 @@ function comandos.ganhos_config(args)
 	return { antes = antes, opcoes = r }
 end
 
+-- Abas Items e Skills do PoB: ver e mudar o que entra no cálculo
+local equipamento = dofile(MOTOR_DIR .. "/equipamento.lua")
+
+function comandos.itens()
+	return equipamento.itens(buildAtual())
+end
+
+function comandos.gemas()
+	return equipamento.gemas(buildAtual())
+end
+
+function comandos.dica_item(args)
+	return { linhas = equipamento.dicaItem(buildAtual(), args.item, args.slot) }
+end
+
+function comandos.dica_grupo(args)
+	return { linhas = equipamento.dicaGrupo(buildAtual(), args.grupo) }
+end
+
+-- Uma mudança de item ou gema, aplicada como o PoB faz; devolve o resumo recalculado
+local mudancas = {
+	item = function(b, a) equipamento.definirItem(b, a.slot, a.item) end,
+	frasco = function(b, a) equipamento.definirFrasco(b, a.slot, a.ativo) end,
+	conjunto_itens = function(b, a) equipamento.conjuntoItens(b, a.id) end,
+	colar_item = function(b, a) equipamento.colarItem(b, a.texto, a.slot) end,
+	grupo = function(b, a) equipamento.definirGrupo(b, a.grupo, a.ativo, a.fullDps) end,
+	gema = function(b, a) equipamento.definirGema(b, a.grupo, a.gema, a.nivel, a.qualidade, a.ativa) end,
+	principal = function(b, a) equipamento.definirPrincipal(b, a.grupo, a.skill, a.parte) end,
+	conjunto_skills = function(b, a) equipamento.conjuntoSkills(b, a.id) end,
+}
+
+function comandos.mudar_equipamento(args)
+	local build = buildAtual()
+	local f = mudancas[args.tipo]
+	if not f then
+		error("Mudança desconhecida: " .. tostring(args.tipo), 0)
+	end
+	f(build, args)
+	avancarQuadros()
+	avancarQuadros()
+	return otimizador.resumo(build)
+end
+
 -- Aba Calcs do PoB
 function comandos.calculos()
 	return painel.calculos(buildAtual())

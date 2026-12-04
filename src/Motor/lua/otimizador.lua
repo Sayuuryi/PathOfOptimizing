@@ -491,6 +491,32 @@ local function cancelado()
 	return __host_cancelado and __host_cancelado()
 end
 
+-- Na reinicialização, manda para a tela o que já mudou em relação à árvore original (no máximo a cada 400 ms)
+local aoVivo, ultimoParcial = nil, 0
+local function mostrarParcial(spec, forcar)
+	local antes = aoVivo
+	if not antes then
+		return
+	end
+	local agora = GetTime()
+	if not forcar and agora - ultimoParcial < 400 then
+		return
+	end
+	ultimoParcial = agora
+	local sai, entra = { }, { }
+	for id in pairs(antes) do
+		if not spec.allocNodes[id] then
+			t_insert(sai, id)
+		end
+	end
+	for id in pairs(spec.allocNodes) do
+		if not antes[id] then
+			t_insert(entra, id)
+		end
+	end
+	evento({ tipo = "parcial", sai = sai, entra = entra })
+end
+
 local function chaveConjunto(prefixo, conjunto)
 	local ids = { }
 	for node in pairs(conjunto) do
@@ -535,6 +561,7 @@ local function melhorTroca(build, opcoes, travados, pontuar, verificar, pontosLi
 		if GetTime() - ultimoAviso > 150 then
 			ultimoAviso = GetTime()
 			evento({ tipo = "progresso", iteracao = iteracao, fase = fase, feitos = feitos, total = total })
+			mostrarParcial(build.spec)
 			if cancelado() then
 				error({ cancelado = true })
 			end
@@ -1060,6 +1087,7 @@ local function crescerArvore(build, ctx, orcamento, selecoes, pontuarR, avancarQ
 			if GetTime() - ultimoAviso > 150 then
 				ultimoAviso = GetTime()
 				evento({ tipo = "progresso", iteracao = usados, fase = fase .. " (" .. usados .. " de " .. orcamento .. " pontos)", feitos = m_min(medidas, total), total = total })
+				mostrarParcial(spec)
 				if cancelado() then
 					error({ cancelado = true })
 				end
@@ -1129,6 +1157,7 @@ local function crescerArvore(build, ctx, orcamento, selecoes, pontuarR, avancarQ
 		end
 		alocarComMaestria(spec, escolhido.nodo, selecoes)
 		build.buildFlag = true
+		mostrarParcial(spec)
 		avancarQuadros()
 	end
 end
@@ -1243,6 +1272,7 @@ local function arruinarERefazer(build, ctx, orcamento, selecoes, travadosR, opco
 		end
 		local fase = "Refazendo rotas (rodada " .. rodada .. " de " .. maxRodadas .. ")"
 		evento({ tipo = "progresso", iteracao = rodada, fase = fase, feitos = rodada - 1, total = maxRodadas })
+		mostrarParcial(build.spec, true)
 		local estado = spec:CreateUndoState()
 		ctx.proibidos = nil
 		if rodada % 2 == 1 then
@@ -1344,6 +1374,10 @@ local function reiniciarComNivelFixo(build, args, avancarQuadros)
 	local opcoes = ctx.opcoes
 	local spec = build.spec
 	local estadoOriginal = spec:CreateUndoState()
+	aoVivo = { }
+	for id in pairs(spec.allocNodes) do
+		aoVivo[id] = true
+	end
 	local usados = spec:CountAllocNodes()
 	local orcamento = usados
 	if args.usarPontosLivres then
@@ -1500,6 +1534,8 @@ end
 -- A árvore fica alterada no fim; para voltar, o app recarrega o XML original
 -- O nível é do personagem: sem isso o modo Auto do PoB baixa o nível quando a árvore gasta menos pontos
 local function comNivelFixo(build, args, avancarQuadros, busca)
+	-- Só a reinicialização liga o ao vivo; começa desligado mesmo se a anterior terminou com erro
+	aoVivo = nil
 	-- Cópia da árvore antes das trocas, do mesmo jeito que a aba Compare do PoB copia uma árvore
 	if not build.__specOriginal then
 		local copia = new("PassiveSpec"):PassiveSpec(build, build.spec.treeVersion)

@@ -34,6 +34,14 @@ public static class Pergunta
             FontFamily = dono?.FontFamily ?? SystemFonts.MessageFontFamily,
             FontSize = 13,
         };
+        // Mesmo DPI ampliado da janela principal, para a caixa também não borrar
+        janela.SourceInitialized += (_, _) =>
+        {
+            if (Escala == 1 || PresentationSource.FromVisual(janela)?.CompositionTarget is not { } alvo) return;
+            var dpi = alvo.TransformToDevice.M11 * Escala;
+            VisualTreeHelper.SetRootDpi(janela, new DpiScale(dpi, dpi));
+            TextOptions.SetTextFormattingMode(janela, TextFormattingMode.Ideal);
+        };
         // Sem barra de título: arrasta pelo corpo e Esc fecha
         corpo.MouseLeftButtonDown += (_, e) =>
         {
