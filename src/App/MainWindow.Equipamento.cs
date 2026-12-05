@@ -694,8 +694,9 @@ public partial class MainWindow
             var nome = (string?)ge["nome"] ?? "?";
             var count = (int?)ge["count"] ?? 1;
             var linha = new DockPanel { Background = Brushes.Transparent };
-            var nq = Texto($"{(int?)ge["nivel"] ?? 1}/{(int?)ge["qualidade"] ?? 0}", 11, Cinza);
+            var nq = ColunaNivelQualidade((int?)ge["nivel"] ?? 1, (int?)ge["qualidade"] ?? 0);
             nq.Margin = new Thickness(8, 0, 0, 0);
+            nq.ToolTip = T("nivelQualidadeDica");
             DockPanel.SetDock(nq, Dock.Right);
             linha.Children.Add(nq);
             var tb = Colorido((suporte ? cor + (proxSuporte ? "├" : "└") : "") + cor + (count > 1 ? count + "x " : "") + nome, 14);
@@ -936,6 +937,24 @@ public partial class MainWindow
     private TextBlock? _textoSugGemas;
     private bool _calculandoGemas;
 
+    // "Nv 20 · Q 20%" com os rótulos apagados, para não confundir nível com qualidade
+    private static string NivelQualidade(int nivel, int qualidade) =>
+        $"^x6E6E6E{T("nivelCurto")} ^xC8C8C8{nivel}^x6E6E6E  ·  Q ^xC8C8C8{qualidade}%";
+
+    // Mesmo texto em larguras fixas, para os números ficarem alinhados de uma linha para outra no cartão
+    private static StackPanel ColunaNivelQualidade(int nivel, int qualidade)
+    {
+        var p = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        p.Children.Add(Texto(T("nivelCurto"), 11, CinzaApagado));
+        p.Children.Add(new TextBlock { Text = nivel.ToString(), FontSize = 11, Foreground = ValorClaro, Width = 18, TextAlignment = TextAlignment.Right });
+        p.Children.Add(Texto("  ·  Q", 11, CinzaApagado));
+        p.Children.Add(new TextBlock { Text = qualidade + "%", FontSize = 11, Foreground = ValorClaro, Width = 30, TextAlignment = TextAlignment.Right });
+        return p;
+    }
+
+    private static readonly Brush CinzaApagado = Cores.Hex("#6E6E6E");
+    private static readonly Brush ValorClaro = Cores.Hex("#C8C8C8");
+
     private void AbrirTrocaGema(int grupo, int gema, string? nome)
     {
         _gemaAberta = (grupo, gema, nome);
@@ -1046,7 +1065,7 @@ public partial class MainWindow
             var pct = Texto($"{ganho:+0.00;-0.00;0}%", 14, ganho > 0.005 ? Cores.Hex("#4CD964") : ganho < -0.005 ? Cores.Hex("#F05050") : Cinza, negrito: true);
             DockPanel.SetDock(pct, Dock.Right);
             topo.Children.Add(pct);
-            var tb = Colorido(((string?)x["cor"] ?? "^7") + nome + "^x8C8C8C  " + nivel + "/" + qual + (mesma ? "  " + T("soNivelQualidade") : ""), 14);
+            var tb = Colorido(((string?)x["cor"] ?? "^7") + nome + "   " + NivelQualidade(nivel, qual) + (mesma ? "  " + T("soNivelQualidade") : ""), 14);
             tb.FontWeight = FontWeights.SemiBold;
             topo.Children.Add(tb);
             var p = new StackPanel();
@@ -1070,7 +1089,7 @@ public partial class MainWindow
                 p.Children.Add(lados);
             }
             var gemId = (string?)x["gemId"];
-            var desc = a.Nome is null ? T("suporteAdicionado", nome, nivel, qual) : mesma ? $"{nome}: {nivel}/{qual}" : T("gemaTrocada", a.Nome, nome, nivel, qual);
+            var desc = a.Nome is null ? T("suporteAdicionado", nome, nivel, qual) : mesma ? $"{nome}: {TextoPob.Limpar(NivelQualidade(nivel, qual))}" : T("gemaTrocada", a.Nome, nome, nivel, qual);
             var cartao = new Border
             {
                 Child = p,
