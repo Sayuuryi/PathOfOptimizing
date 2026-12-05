@@ -188,6 +188,9 @@ local function mapear()
 	return mapaCondicoes
 end
 
+M.mapaCondicoes = mapear
+M.opcoesDeConfig = opcoesDeConfig
+
 local function semCores(s)
 	return (tostring(s or ""):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", ""))
 end

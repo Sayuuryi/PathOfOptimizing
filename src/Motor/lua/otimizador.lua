@@ -193,6 +193,11 @@ local function estatisticas(o)
 		resRaio = numero(o.LightningResist), resCaos = numero(o.ChaosResist),
 		faltaFogo = numero(o.MissingFireResist), faltaFrio = numero(o.MissingColdResist),
 		faltaRaio = numero(o.MissingLightningResist),
+		-- Indicadores de clear (o PoB não calcula limpar mapa): raio de área, projéteis, chain e pierce
+		raio = numero(o.AreaOfEffectRadiusMetres),
+		projeteis = numero(o.ProjectileCount),
+		corrente = numero(o.ChainMax),
+		perfura = numero(o.PierceCount),
 	}
 	return r
 end
@@ -1712,17 +1717,129 @@ function M.sugerirGemas(build, args, equip)
 		return pontuar(saida) - base, ganho, pct("dps"), pct("ehp"), st
 	end
 
+	-- Valor escondido: a gema usa uma condição ou carga que está desligada na Configuration (o PoB conta zero).
+	-- Lê os mods da própria gema (statMap e baseMods), sem calcular; só as que acham algo são medidas de novo
+	local mapa = painel.mapaCondicoes()
+	local envAtual = build.calcsTab.mainEnv
+	local tab = build.configTab
+	local set = tab.configSets and tab.configSets[tab.activeConfigSetId]
+	local input = set and set.input or tab.input
+	local CARGAS = {
+		{ padrao = "frenzy_charge", var = "useFrenzyCharges", mult = "FrenzyCharge" },
+		{ padrao = "power_charge", var = "usePowerCharges", mult = "PowerCharge" },
+		{ padrao = "endurance_charge", var = "useEnduranceCharges", mult = "EnduranceCharge" },
+		{ padrao = "onslaught", var = "buffOnslaught" },
+	}
+	local rotuloPorVar = { }
+	for _, vd in ipairs(painel.opcoesDeConfig and painel.opcoesDeConfig() or { }) do
+		if vd.var then
+			rotuloPorVar[vd.var] = vd.label
+		end
+	end
+	local function opcoesDesligadas(ge)
+		local vars, vistos = { }, { }
+		local function add(vd)
+			if vd and vd.var and vd.type == "check" and not input[vd.var] and not vistos[vd.var] then
+				vistos[vd.var] = true
+				t_insert(vars, { var = vd.var, rotulo = vd.label })
+			end
+		end
+		local function olharMod(mod)
+			if type(mod) ~= "table" then return end
+			for _, tag in ipairs(mod) do
+				if type(tag) == "table" and tag.type == "Condition" and not tag.neg then
+					local inimigo = tag.actor == "enemy"
+					local ator = envAtual and (inimigo and envAtual.enemy or envAtual.player)
+					for _, v in ipairs(tag.varList or { tag.var }) do
+						if not (ator and ator.modDB:GetCondition(v)) then
+							add((inimigo and mapa.inimigo or mapa.jogador)[v])
+						end
+					end
+				elseif type(tag) == "table" and tag.type == "Multiplier" and not tag.actor then
+					for _, c in ipairs(CARGAS) do
+						if c.mult and tag.var == c.mult then
+							add({ var = c.var, type = "check", label = rotuloPorVar[c.var] or c.var })
+						end
+					end
+				end
+			end
+		end
+		for _, mods in pairs(ge.statMap or { }) do
+			if type(mods) == "table" then
+				for _, mod in ipairs(mods) do
+					olharMod(mod)
+				end
+			end
+		end
+		for _, mod in ipairs(ge.baseMods or { }) do
+			olharMod(mod)
+		end
+		-- Gema que gera carga ou Onslaught: o stat dela diz "gain ... charge"
+		local nomes = { }
+		for _, st in ipairs(ge.stats or { }) do t_insert(nomes, st) end
+		for _, cs in ipairs(ge.constantStats or { }) do t_insert(nomes, cs[1]) end
+		for _, st in ipairs(nomes) do
+			for _, c in ipairs(CARGAS) do
+				if tostring(st):find(c.padrao, 1, true) and (tostring(st):find("gain", 1, true) or tostring(st):find("grant", 1, true) or tostring(st):find("_on_", 1, true)) then
+					add({ var = c.var, type = "check", label = rotuloPorVar[c.var] or c.var })
+				end
+			end
+		end
+		return vars
+	end
+	-- Mede a gema com a opção ligada contra a build também com ela ligada: o quanto a gema vale se você usa isso
+	local baseCom = { }
+	local function comOpcao(var, f)
+		local antes = input[var]
+		input[var] = true
+		tab:BuildModList()
+		local ok, a, b = pcall(f)
+		input[var] = antes
+		tab:BuildModList()
+		if not ok then
+			error(a, 0)
+		end
+		return a, b
+	end
+	local function potencial(pos, gd, nivel, qual)
+		local vars = opcoesDesligadas(gd.grantedEffect)
+		if #vars == 0 then
+			return nil
+		end
+		local r = { }
+		for i = 1, m_min(#vars, 3) do
+			local v = vars[i]
+			local base2, cand = comOpcao(v.var, function()
+				baseCom[v.var] = baseCom[v.var] or calcMisc({ }, full)
+				return baseCom[v.var], comGema(pos, gd, nivel, qual)
+			end)
+			local vb = metrica and metrica.valor(base2) or pontuar(base2)
+			local vc = metrica and metrica.valor(cand) or pontuar(cand)
+			t_insert(r, { var = v.var, rotulo = tostring(v.rotulo or v.var):gsub("%^x%x%x%x%x%x%x", ""):gsub("%^%d", ""),
+				ganho = vb ~= 0 and (vc - vb) / m_abs(vb) * 100 or 0, impacto = contribuicao(estatisticas(base2), estatisticas(cand)) })
+		end
+		return r
+	end
+
 	-- Posições: a pedida, ou todos os suportes do grupo e uma posição nova
 	local posicoes = { }
 	if args.gema then
 		posicoes[1] = tonumber(args.gema)
+		local links = equip.linksDoGrupo(build, grupo)
+		if posicoes[1] > #lista and links and #lista >= links then
+			error("O item só tem " .. links .. " soquetes ligados: não cabe outra gema neste grupo", 0)
+		end
 	else
 		for i, g in ipairs(lista) do
 			if not (g.gemData and not g.gemData.grantedEffect.support) then
 				t_insert(posicoes, i)
 			end
 		end
-		t_insert(posicoes, #lista + 1)
+		-- Posição nova só se o item ainda tem soquete ligado livre (6 links = no máximo 6 gemas)
+		local links = equip.linksDoGrupo(build, grupo)
+		if not links or #lista < links then
+			t_insert(posicoes, #lista + 1)
+		end
 	end
 	local trabalho, total = { }, 0
 	for _, pos in ipairs(posicoes) do
@@ -1780,6 +1897,18 @@ function M.sugerirGemas(build, args, equip)
 			end
 			t_insert(itens, item)
 			passo()
+		end
+		for _, item in ipairs(itens) do
+			if not item.mesma then
+				-- Só fica o que a gema ganharia a mais com a opção ligada (e que ainda é ganho); o resto não muda a escolha
+				local pot = { }
+				for _, p in ipairs(potencial(t.pos, build.data.gems[item.gemId], item.nivel, item.qualidade) or { }) do
+					if p.ganho > item.ganho + 0.05 and p.ganho > 0.005 then
+						t_insert(pot, p)
+					end
+				end
+				item.potencial = #pot > 0 and pot or nil
+			end
 		end
 		t_sort(itens, function(a, b)
 			if a.pontos ~= b.pontos then return a.pontos > b.pontos end

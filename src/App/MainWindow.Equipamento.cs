@@ -804,6 +804,20 @@ public partial class MainWindow
         full.Click += (_, _) => MudarEquipamento(new JsonObject { ["tipo"] = "grupo", ["grupo"] = indice, ["fullDps"] = full.IsChecked == true },
             rotulo + " Full DPS: " + T(full.IsChecked == true ? "ligado" : "desligado"));
         opcoes.Children.Add(full);
+        if (!doItem)
+        {
+            // Apagar o grupo como o Delete da lista de grupos do PoB; a build salva no PoB não muda
+            var apagar = new Button { Content = "🗑 " + T("apagarGrupo"), Padding = new Thickness(8, 1, 8, 2), FontSize = 12, Foreground = Cores.Hex("#F08080"), ToolTip = T("apagarGrupoDica") };
+            apagar.Click += (_, _) =>
+            {
+                if (MessageBox.Show(this, T("apagarGrupoConfirma", rotulo), T("apagarGrupo"), MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                _grupoAberto = -1;
+                _gemaAberta = null;
+                _sugGemas = null;
+                MudarEquipamento(new JsonObject { ["tipo"] = "apagar_grupo", ["grupo"] = indice }, T("grupoApagado", rotulo));
+            };
+            opcoes.Children.Add(apagar);
+        }
         if (ehPrincipal) opcoes.Children.Add(Etiqueta("#E0E070", T("principal")));
         else if (ativoGrupo && (g["skills"] as JsonArray)?.Count > 0)
         {
@@ -843,12 +857,12 @@ public partial class MainWindow
         }
 
         var gemas = (g["gemas"] as JsonArray ?? []).OfType<JsonObject>().ToList();
-        ListaTrocaGema.Children.Add(TabelaDeGemas(gemas, indice, doItem));
+        ListaTrocaGema.Children.Add(TabelaDeGemas(gemas, indice, doItem, (int?)g["links"]));
         if (_gemaAberta is { } a && a.Grupo == indice) MontarTrocaGema();
     }
 
     // Gemas em linhas como na aba Skills do PoB: ligada, nome (dica completa; clique abre a troca), nível, qualidade e count
-    private Grid TabelaDeGemas(List<JsonObject> gemas, int indice, bool doItem)
+    private Grid TabelaDeGemas(List<JsonObject> gemas, int indice, bool doItem, int? links)
     {
         var tabela = new Grid { Margin = new Thickness(0, 2, 0, 4) };
         tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
@@ -856,6 +870,7 @@ public partial class MainWindow
         tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
         tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
         tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+        tabela.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
         void Celula(UIElement el, int linha, int coluna)
         {
             Grid.SetRow(el, linha);
@@ -882,7 +897,7 @@ public partial class MainWindow
             if (aberta)
             {
                 var fundo = new Border { Background = FundoGrupoMouse, CornerRadius = new CornerRadius(3) };
-                Grid.SetColumnSpan(fundo, 5);
+                Grid.SetColumnSpan(fundo, 6);
                 Celula(fundo, linha, 0);
             }
             var chk = new CheckBox { IsChecked = ligada, IsEnabled = !doItem, VerticalAlignment = VerticalAlignment.Center, ToolTip = T("gemaAtivaDica"), Margin = new Thickness(2, 1, 0, 1) };
@@ -913,8 +928,32 @@ public partial class MainWindow
                 new JsonObject { ["tipo"] = "gema", ["grupo"] = indice, ["gema"] = pos, ["qualidade"] = v }, $"{nome}: {T("qualidade")} {v}")), linha, 3);
             Celula(CampoNumero((int?)ge["count"] ?? 1, !doItem, v => MudarEquipamento(
                 new JsonObject { ["tipo"] = "gema", ["grupo"] = indice, ["gema"] = pos, ["count"] = v }, $"{nome}: Count {v}")), linha, 4);
+            if (!doItem)
+            {
+                // Tira a gema do grupo (as de baixo sobem uma posição, como no PoB)
+                var tirar = new TextBlock { Text = "✕", FontSize = 13, Foreground = Cinza, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, ToolTip = T("tirarGema", nome), Background = Brushes.Transparent };
+                tirar.MouseEnter += (_, _) => tirar.Foreground = Cores.Hex("#F05050");
+                tirar.MouseLeave += (_, _) => tirar.Foreground = Cinza;
+                tirar.MouseLeftButtonUp += (_, e) =>
+                {
+                    e.Handled = true;
+                    _gemaAberta = null;
+                    _sugGemas = null;
+                    MudarEquipamento(new JsonObject { ["tipo"] = "trocar_gema", ["grupo"] = indice, ["gema"] = pos, ["gemId"] = "" }, T("tirarGema", nome));
+                };
+                Celula(tirar, linha, 5);
+            }
         }
-        if (!doItem)
+        if (!doItem && links is { } l && gemas.Count >= l)
+        {
+            // Item cheio: no jogo não cabe outra gema ligada
+            tabela.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var cheio = Texto(T("semSoqueteLivre", l), 12, Cinza);
+            cheio.Margin = new Thickness(10, 4, 0, 0);
+            cheio.TextWrapping = TextWrapping.Wrap;
+            Celula(cheio, gemas.Count + 1, 1);
+        }
+        else if (!doItem)
         {
             tabela.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var novo = Texto("+ " + T("adicionarSuporte"), 12, Cinza);
@@ -1071,6 +1110,24 @@ public partial class MainWindow
             var p = new StackPanel();
             p.Children.Add(topo);
             p.Children.Add(Texto($"DPS {(double?)x["dps"] ?? 0:+0.0;-0.0;0}%   ·   EHP {(double?)x["ehp"] ?? 0:+0.0;-0.0;0}%", 12, Cinza));
+            // Valor escondido: ganho se a carga/condição que a gema usa estiver ligada
+            foreach (var pt in (x["potencial"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                var gp = (double?)pt["ganho"] ?? 0;
+                var linhaPot = new TextBlock { FontSize = 12, Margin = new Thickness(0, 1, 0, 0), TextWrapping = TextWrapping.Wrap, ToolTip = T("potencialDica") };
+                linhaPot.Inlines.Add(new Run("⚡ " + T("potencialSe", ((string?)pt["rotulo"] ?? "").TrimEnd('?', ':') + "?") + " ") { Foreground = Cores.Hex("#E0B040") });
+                linhaPot.Inlines.Add(new Run($"{gp:+0.00;-0.00;0}%") { Foreground = gp > 0.005 ? Cores.Hex("#4CD964") : gp < -0.005 ? Cores.Hex("#F05050") : Cinza, FontWeight = FontWeights.SemiBold });
+                p.Children.Add(linhaPot);
+            }
+            // Clear: mais área, projéteis, chain ou pierce (o PoB não calcula limpar mapa)
+            var clear = (x["impacto"] as JsonArray ?? []).OfType<JsonObject>()
+                .Where(i => (string?)i["k"] is "raio" or "projeteis" or "corrente" or "perfura" && ((double?)i["d"] ?? 0) > ((double?)i["a"] ?? 0)).ToList();
+            if (clear.Count > 0)
+            {
+                var cl = Texto("🧹 " + T("clearMelhor") + ": " + string.Join(", ", Comparar.Impacto(new JsonArray(clear.Select(c => c.DeepClone()).ToArray())).Select(v => v.Texto)), 12, Cores.Hex("#6CC4E0"));
+                cl.TextWrapping = TextWrapping.Wrap;
+                p.Children.Add(cl);
+            }
             if (sai is not null && x["entra"] is not null && a.Nome is { } velha)
             {
                 // Os dois lados da troca somam o total; nomes e explicação ficam na dica
@@ -1141,6 +1198,8 @@ public partial class MainWindow
             Bloco(T("poeGema", nova), x["entraImpacto"]);
         }
         Bloco(T("resultadoTroca"), x["impacto"]);
+        foreach (var pt in (x["potencial"] as JsonArray ?? []).OfType<JsonObject>())
+            Bloco("⚡ " + T("potencialSe", ((string?)pt["rotulo"] ?? "").TrimEnd('?', ':') + "?"), pt["impacto"]);
         return p;
     }
 

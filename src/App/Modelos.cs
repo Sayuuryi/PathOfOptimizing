@@ -138,6 +138,7 @@ public static class Comparar
         ("evasao", "vEvasao", false), ("bloqueio", "vBloqueio", true), ("bloqueioMagia", "vBloqMagia", true),
         ("supressao", "vSupressao", true), ("resFogo", "vResFogo", true), ("resFrio", "vResFrio", true),
         ("resRaio", "vResRaio", true), ("resCaos", "vResCaos", true),
+        ("raio", "vRaioArea", false), ("projeteis", "vProjeteis", false), ("corrente", "vCorrente", false), ("perfura", "vPerfura", false),
     ];
 
     public static List<VariacaoVM> Variacoes(JsonNode antes, JsonNode depois, string? objetivo, bool comResistencias = false)

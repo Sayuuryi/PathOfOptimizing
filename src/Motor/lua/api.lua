@@ -587,6 +587,7 @@ local mudancas = {
 	conjunto_skills = function(b, a) equipamento.conjuntoSkills(b, a.id) end,
 	anoint = function(b, a) equipamento.anointar(b, a.nodo) end,
 	trocar_gema = function(b, a) equipamento.trocarGema(b, a.grupo, a.gema, a.gemId, a.nivel, a.qualidade) end,
+	apagar_grupo = function(b, a) equipamento.apagarGrupo(b, a.grupo) end,
 }
 
 function comandos.mudar_equipamento(args)

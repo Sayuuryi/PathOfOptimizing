@@ -224,6 +224,24 @@ local iconesTipo = { Weapon = "icon_weapon", Bow = "icon_bow", Quiver = "icon_qu
 	["Body Armour"] = "icon_body_armour", Gloves = "icon_gloves", Boots = "icon_boots", Amulet = "icon_amulet", Ring = "icon_ring",
 	Belt = "icon_belt", Flask = "icon_flask", Tincture = "icon_flask", Jewel = "icon_jewel" }
 
+-- Maior grupo de soquetes ligados do item onde o grupo de gemas está (soquete abissal não leva gema); nil = sem item/slot
+local function linksDoGrupo(build, grupo)
+	local slot = grupo.slot and build.itemsTab.slots[grupo.slot]
+	local item = slot and build.itemsTab.items[slot.selItemId]
+	if not item or not item.sockets or #item.sockets == 0 then
+		return nil
+	end
+	local porGrupo, maior = { }, 0
+	for _, sk in ipairs(item.sockets) do
+		if sk.color ~= "A" then
+			porGrupo[sk.group] = (porGrupo[sk.group] or 0) + 1
+			maior = math.max(maior, porGrupo[sk.group])
+		end
+	end
+	return maior
+end
+M.linksDoGrupo = linksDoGrupo
+
 local function iconeDoSlot(build, slot)
 	if not slot or slot == "" then
 		return nil
@@ -274,6 +292,7 @@ function M.gemas(build)
 			skill = grupo.mainActiveSkill or 1,
 			gemas = { },
 			icone = iconeDoSlot(build, grupo.slot),
+			links = linksDoGrupo(build, grupo),
 			-- Partes e estágios de cada skill do grupo (o PoB guarda na gema: vale para o Full DPS e para quando ela for a principal)
 			detalhes = { },
 		}
@@ -470,17 +489,35 @@ function M.gemasCandidatas(build, indice, posicao)
 	if atual and atual.gemData and not atual.gemData.grantedEffect.support then
 		return r, atual
 	end
-	local noGrupo = { }
-	for i, g in ipairs(grupo.gemList) do
-		if g.gemData and i ~= pos then
-			noGrupo[g.gemData.grantedEffect.name] = true
+	-- Suportes que já chegam nas skills do grupo (gemas das outras posições e os que vêm do item): o jogo só aplica
+	-- um de cada, e a versão Awakened substitui a normal (addBestSupport do PoB), então repetir não soma nada
+	local skills = grupo.displaySkillList or { }
+	local presentes = { }
+	local function marcar(ge)
+		presentes[ge.id] = true
+		if ge.plusVersionOf then
+			presentes[ge.plusVersionOf] = true
 		end
 	end
-	local skills = grupo.displaySkillList or { }
+	for i, g in ipairs(grupo.gemList) do
+		if g.gemData and i ~= pos then
+			marcar(g.gemData.grantedEffect)
+		end
+	end
+	for _, sk in ipairs(skills) do
+		for _, ef in ipairs(sk.effectList or { }) do
+			if ef.grantedEffect and ef.grantedEffect.support and ef.srcInstance ~= atual then
+				marcar(ef.grantedEffect)
+			end
+		end
+	end
+	local function repetida(ge)
+		return presentes[ge.id] or (ge.plusVersionOf and presentes[ge.plusVersionOf]) or false
+	end
 	for _, gd in pairs(build.data.gems) do
 		local ge = gd.grantedEffect
 		if ge.support and not ge.hideFromGemList and not ge.imbuedOnly and not ge.unsupported and not ge.legacy
-			and not noGrupo[ge.name] and not (atual and atual.gemData == gd) then
+			and not repetida(ge) and not (atual and atual.gemData == gd) then
 			for _, sk in ipairs(skills) do
 				if calcLib.canGrantedEffectSupportActiveSkill(ge, sk) then
 					t_insert(r, gd)
@@ -526,6 +563,33 @@ function M.trocarGema(build, indice, posicao, gemId, nivel, qualidade)
 	build.skillsTab:ProcessSocketGroup(grupo)
 	if build.skillsTab.AddUndoState then
 		build.skillsTab:AddUndoState()
+	end
+	build.modFlag = true
+	build.buildFlag = true
+end
+
+-- Apaga o grupo como o botão Delete da lista de grupos do PoB (SkillListClass:OnSelDelete), sem a confirmação
+function M.apagarGrupo(build, indice)
+	local tab = build.skillsTab
+	local i = tonumber(indice)
+	local grupo = grupoDoIndice(build, i)
+	if grupo.source then
+		error("Este grupo vem de um item equipado e não pode ser apagado", 0)
+	end
+	table.remove(tab.socketGroupList, i)
+	tab:RebuildImbuedSupportBySlot()
+	if tab.displayGroup == grupo then
+		tab:SetDisplayGroup()
+	end
+	if build.mainSocketGroup > i then
+		build.mainSocketGroup = build.mainSocketGroup - 1
+	end
+	local calcsIndice = build.calcsTab.input.skill_number
+	if calcsIndice and calcsIndice > i then
+		build.calcsTab.input.skill_number = calcsIndice - 1
+	end
+	if tab.AddUndoState then
+		tab:AddUndoState()
 	end
 	build.modFlag = true
 	build.buildFlag = true
