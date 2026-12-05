@@ -1689,6 +1689,19 @@ function M.sugerirGemas(build, args, equip)
 		return saida
 	end
 
+	-- Mesmo cálculo com a gema da posição desligada: o que se perde ao tirá-la
+	local function semGema(pos)
+		local g = lista[pos]
+		local salvo = g.enabled
+		g.enabled = false
+		local ok, saida = pcall(calcMisc, { }, full)
+		g.enabled = salvo
+		if not ok then
+			error(saida, 0)
+		end
+		return saida
+	end
+
 	local function medir(saida)
 		local st = estatisticas(saida)
 		local function pct(k)
@@ -1696,7 +1709,7 @@ function M.sugerirGemas(build, args, equip)
 		end
 		local ganho = metrica and (valorBase ~= 0 and (metrica.valor(saida) - valorBase) / m_abs(valorBase) * 100 or 0)
 			or (pct("dps") * (1 - peso) + pct("ehp") * peso)
-		return pontuar(saida) - base, ganho, pct("dps"), pct("ehp")
+		return pontuar(saida) - base, ganho, pct("dps"), pct("ehp"), st
 	end
 
 	-- Posições: a pedida, ou todos os suportes do grupo e uma posição nova
@@ -1738,20 +1751,34 @@ function M.sugerirGemas(build, args, equip)
 			local nv = equip.nivelNoPadrao(build, atual.gemData, args.nivel, atual.level)
 			local q = equip.qualidadeNoPadrao(args.qualidade, atual.quality)
 			if nv ~= atual.level or q ~= (atual.quality or 0) then
-				local pontos, ganho, dps, ehp = medir(comGema(t.pos, atual.gemData, nv, q))
+				local pontos, ganho, dps, ehp, st = medir(comGema(t.pos, atual.gemData, nv, q))
 				t_insert(itens, { gemId = atual.gemData.id, nome = atual.gemData.name, cor = atual.color, nivel = nv, qualidade = q, mesma = true,
-					pontos = pontos, ganho = ganho, dps = dps, ehp = ehp })
+					pontos = pontos, ganho = ganho, dps = dps, ehp = ehp, impacto = contribuicao(statsBase, st) })
 			end
+		end
+		-- Suporte atual: mede a build sem ele, e cada candidata vira "tira a atual" + "põe a nova" (os dois lados somam a troca)
+		local sai
+		if atual and atual.gemData and atual.gemData.grantedEffect.support and atual.enabled ~= false then
+			local _, ganhoSem, _, _, stSem = medir(semGema(t.pos))
+			sai = { ganho = ganhoSem, st = stSem, impacto = contribuicao(statsBase, stSem) }
 		end
 		passo()
 		local qAtual = atual and atual.quality or build.skillsTab.defaultGemQuality or 0
 		for _, gd in ipairs(t.cands) do
 			local nv = equip.nivelNoPadrao(build, gd, args.nivel, nil)
 			local q = equip.qualidadeNoPadrao(args.qualidade, qAtual)
-			local pontos, ganho, dps, ehp = medir(comGema(t.pos, gd, nv, q))
+			local pontos, ganho, dps, ehp, st = medir(comGema(t.pos, gd, nv, q))
 			local ge = gd.grantedEffect
-			t_insert(itens, { gemId = gd.id, nome = gd.name, nivel = nv, qualidade = q, pontos = pontos, ganho = ganho, dps = dps, ehp = ehp,
-				cor = ge.color == 1 and colorCodes.STRENGTH or ge.color == 2 and colorCodes.DEXTERITY or ge.color == 3 and colorCodes.INTELLIGENCE or colorCodes.NORMAL })
+			local item = { gemId = gd.id, nome = gd.name, nivel = nv, qualidade = q, pontos = pontos, ganho = ganho, dps = dps, ehp = ehp,
+				cor = ge.color == 1 and colorCodes.STRENGTH or ge.color == 2 and colorCodes.DEXTERITY or ge.color == 3 and colorCodes.INTELLIGENCE or colorCodes.NORMAL,
+				impacto = contribuicao(statsBase, st) }
+			if sai then
+				-- Entra = o que a nova devolve partindo da build sem a atual; eficiência = quanto ela rende perto da atual
+				item.entra = ganho - sai.ganho
+				item.entraImpacto = contribuicao(sai.st, st)
+				item.eficiencia = sai.ganho < -0.005 and item.entra / -sai.ganho or nil
+			end
+			t_insert(itens, item)
 			passo()
 		end
 		t_sort(itens, function(a, b)
@@ -1766,6 +1793,7 @@ function M.sugerirGemas(build, args, equip)
 			gema = t.pos,
 			atual = atual and atual.gemData and { nome = atual.gemData.name, cor = atual.color, nivel = atual.level, qualidade = atual.quality or 0 } or nil,
 			ativa = atual and atual.gemData and not atual.gemData.grantedEffect.support or nil,
+			sai = sai and { ganho = sai.ganho, impacto = sai.impacto } or nil,
 			sugestoes = top,
 		})
 	end

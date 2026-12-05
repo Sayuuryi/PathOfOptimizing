@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using Otimizador.App.Controles;
@@ -929,13 +930,11 @@ public partial class MainWindow
 
     // Troca de gema: posição aberta, nível/qualidade escolhidos, resultado do motor e filtro por nome
     private (int Grupo, int Gema, string? Nome)? _gemaAberta;
-    private string _presetGema = "atual";
+    private int? _nivelGema, _qualGema;
     private JsonObject? _sugGemas;
     private string _filtroGema = "";
     private TextBlock? _textoSugGemas;
     private bool _calculandoGemas;
-    private static readonly (string Id, string Rotulo)[] PresetsGema =
-        [("atual", ""), ("20/0", "20 / 0"), ("20/20", "20 / 20"), ("21/20", "21 / 20"), ("20/23", "20 / 23"), ("21/23", "21 / 23")];
 
     private void AbrirTrocaGema(int grupo, int gema, string? nome)
     {
@@ -970,25 +969,10 @@ public partial class MainWindow
         pilha.Children.Add(cab);
         pilha.Children.Add(new TextBlock { Text = T("trocarGemaExplica", objetivo), Foreground = Cinza, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 6) });
 
-        // Nível / qualidade considerados para as gemas testadas
-        var combo = new ComboBox { MinWidth = 140 };
-        foreach (var (id, rotulo) in PresetsGema)
-        {
-            var ci = new ComboBoxItem { Content = id == "atual" ? T("presetAtual") : rotulo, Tag = id };
-            combo.Items.Add(ci);
-            if (id == _presetGema) combo.SelectedItem = ci;
-        }
-        combo.SelectionChanged += (_, _) =>
-        {
-            if (combo.SelectedItem is ComboBoxItem { Tag: string id } && id != _presetGema)
-            {
-                _presetGema = id;
-                _sugGemas = null;
-                _ = SugerirGemasAsync();
-            }
-        };
+        // Nível e qualidade das gemas testadas, digitados pelo jogador; vazio = como cada uma está
         var linha = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
-        linha.Children.Add(CampoRotulado(T("nivelQualidade"), combo));
+        linha.Children.Add(CampoRotulado(T("nivel"), CampoOpcional(_nivelGema, 1, 30, T("nivelGemaDica"), v => { _nivelGema = v; RecalcularGemas(); })));
+        linha.Children.Add(CampoRotulado(T("qualidade"), CampoOpcional(_qualGema, 0, 23, T("qualGemaDica"), v => { _qualGema = v; RecalcularGemas(); })));
         var busca = new TextBox { Text = _filtroGema, Width = 150 };
         busca.TextChanged += (_, _) =>
         {
@@ -1007,6 +991,35 @@ public partial class MainWindow
 
     private StackPanel? _listaSug;
 
+    private void RecalcularGemas()
+    {
+        _sugGemas = null;
+        MontarListaSugGemas();
+        _ = SugerirGemasAsync();
+    }
+
+    // Número livre que pode ficar vazio (vazio = "como está"); aplica ao sair do campo ou com Enter
+    private TextBox CampoOpcional(int? valor, int min, int max, string dica, Action<int?> aplicar)
+    {
+        var caixa = new TextBox { Text = valor?.ToString() ?? "", Width = 60, FontSize = 13, Padding = new Thickness(2, 0, 4, 0), Margin = new Thickness(0, 1, 6, 1), ToolTip = dica, HorizontalContentAlignment = HorizontalAlignment.Right };
+        void Confirmar()
+        {
+            var t = caixa.Text.Trim();
+            int? v = t.Length == 0 ? null : int.TryParse(t, out var n) ? Math.Clamp(n, min, max) : valor;
+            caixa.Text = v?.ToString() ?? "";
+            if (v != valor)
+            {
+                valor = v;
+                aplicar(v);
+            }
+        }
+        caixa.LostKeyboardFocus += (_, _) => Confirmar();
+        caixa.KeyDown += (_, e) => { if (e.Key == Key.Enter) Confirmar(); };
+        caixa.PreviewTextInput += (_, e) => e.Handled = !e.Text.All(char.IsDigit);
+        caixa.GotKeyboardFocus += (_, _) => caixa.SelectAll();
+        return caixa;
+    }
+
     private void MontarListaSugGemas()
     {
         if (_listaSug is null || _textoSugGemas is null || _gemaAberta is not { } a) return;
@@ -1020,6 +1033,8 @@ public partial class MainWindow
         var lista = (pos?["sugestoes"] as JsonArray ?? []).OfType<JsonObject>().ToList();
         _textoSugGemas.Text = pos?["ativa"] is not null ? T("gemaAtivaSoNivel") : T("gemasTestadas", _sugGemas["testados"]);
         var filtro = _filtroGema.Trim();
+        var sai = pos?["sai"] as JsonObject;
+        var saiGanho = (double?)sai?["ganho"] ?? 0;
         foreach (var x in lista.Where(x => filtro.Length == 0 || ((string?)x["nome"] ?? "").Contains(filtro, StringComparison.OrdinalIgnoreCase)).Take(60))
         {
             var nome = (string?)x["nome"] ?? "?";
@@ -1037,6 +1052,23 @@ public partial class MainWindow
             var p = new StackPanel();
             p.Children.Add(topo);
             p.Children.Add(Texto($"DPS {(double?)x["dps"] ?? 0:+0.0;-0.0;0}%   ·   EHP {(double?)x["ehp"] ?? 0:+0.0;-0.0;0}%", 12, Cinza));
+            if (sai is not null && x["entra"] is not null && a.Nome is { } velha)
+            {
+                // Os dois lados da troca somam o total; nomes e explicação ficam na dica
+                var entra = (double?)x["entra"] ?? 0;
+                var ef = (double?)x["eficiencia"];
+                var lados = new TextBlock { FontSize = 12, Margin = new Thickness(0, 1, 0, 0), TextWrapping = TextWrapping.Wrap };
+                Run Parte(string texto, Brush cor, bool negrito = false) => new(texto) { Foreground = cor, FontWeight = negrito ? FontWeights.SemiBold : FontWeights.Normal };
+                Brush CorDe(double v) => v > 0.005 ? Cores.Hex("#4CD964") : v < -0.005 ? Cores.Hex("#F05050") : Cinza;
+                lados.Inlines.Add(Parte(T("saiCurto") + " ", Cinza));
+                lados.Inlines.Add(Parte($"{saiGanho:+0.00;-0.00;0}%", CorDe(saiGanho)));
+                lados.Inlines.Add(Parte("   ·   " + T("entraCurto") + " ", Cinza));
+                lados.Inlines.Add(Parte($"{entra:+0.00;-0.00;0}%", CorDe(entra)));
+                lados.Inlines.Add(Parte("   ·   " + T("eficienciaTroca") + " ", Cinza));
+                lados.Inlines.Add(ef is { } e ? Parte($"{e:0.00}×", CorDe(e - 1), true) : Parte("—", Cinza));
+                lados.ToolTip = ef is { } e2 ? T("eficienciaExplica", $"{e2 * 100:0}", velha, nome) : T("atualNaoRende", velha);
+                p.Children.Add(lados);
+            }
             var gemId = (string?)x["gemId"];
             var desc = a.Nome is null ? T("suporteAdicionado", nome, nivel, qual) : mesma ? $"{nome}: {nivel}/{qual}" : T("gemaTrocada", a.Nome, nome, nivel, qual);
             var cartao = new Border
@@ -1052,6 +1084,9 @@ public partial class MainWindow
             };
             cartao.MouseEnter += (_, _) => cartao.Background = FundoGrupoMouse;
             cartao.MouseLeave += (_, _) => cartao.Background = FundoGrupo;
+            cartao.ToolTip = DicaTrocaGema(a.Nome, nome, sai, x);
+            ToolTipService.SetInitialShowDelay(cartao, 250);
+            ToolTipService.SetShowDuration(cartao, 60000);
             cartao.MouseLeftButtonUp += (_, _) =>
             {
                 // Depois de trocar, a posição passa a ter a gema nova
@@ -1070,6 +1105,26 @@ public partial class MainWindow
             }));
     }
 
+    // Dica do cartão: stats que mudam ao tirar a atual, ao pôr a nova e o resultado da troca
+    private static object? DicaTrocaGema(string? velha, string nova, JsonObject? sai, JsonObject x)
+    {
+        var p = new StackPanel { MaxWidth = 420 };
+        void Bloco(string titulo, JsonNode? impacto)
+        {
+            var v = Comparar.Impacto(impacto);
+            p.Children.Add(new TextBlock { Text = titulo, Foreground = Dourado, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, p.Children.Count > 0 ? 6 : 0, 0, 1) });
+            if (v.Count == 0) p.Children.Add(new TextBlock { Text = "  " + T("semMudanca"), Foreground = Cinza, FontSize = 12 });
+            foreach (var l in v) p.Children.Add(new TextBlock { Text = "  " + l.Texto, Foreground = l.Cor, FontSize = 12 });
+        }
+        if (sai is not null && velha is not null && x["entraImpacto"] is not null)
+        {
+            Bloco(T("tiraGema", velha), sai["impacto"]);
+            Bloco(T("poeGema", nova), x["entraImpacto"]);
+        }
+        Bloco(T("resultadoTroca"), x["impacto"]);
+        return p;
+    }
+
     private async Task SugerirGemasAsync()
     {
         if (_gemaAberta is not { } a || _calculandoGemas || _xmlOriginal is null) return;
@@ -1081,15 +1136,14 @@ public partial class MainWindow
         }
         _calculandoGemas = true;
         Ocupado(true);
-        var preset = _presetGema.Split('/');
         try
         {
             var r = await _motor.EnviarAsync("sugerir_gemas", new JsonObject
             {
                 ["grupo"] = a.Grupo,
                 ["gema"] = a.Gema,
-                ["nivel"] = preset.Length == 2 ? int.Parse(preset[0]) : "atual",
-                ["qualidade"] = preset.Length == 2 ? int.Parse(preset[1]) : "atual",
+                ["nivel"] = _nivelGema is { } nv ? nv : "atual",
+                ["qualidade"] = _qualGema is { } q ? q : "atual",
                 ["objetivo"] = _objetivo,
                 ["pesoDefesa"] = SliderPeso.Value,
             });
