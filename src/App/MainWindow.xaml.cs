@@ -1407,77 +1407,143 @@ public partial class MainWindow : Window
         }
     }
 
-    // Cada seção numa caixa com a cor do PoB, linhas compactas como na aba Calcs; as largas ocupam 3 colunas
-    private static readonly Brush FundoZebra = CriarZebra();
-    private static SolidColorBrush CriarZebra()
+    // Aba Calcs organizada por assunto (os grupos do CalcSections do PoB): dano, recursos e defesa.
+    // Tabelas largas ocupam a linha toda; as listas de "nome: valor" viram cartões iguais lado a lado
+    private static readonly Brush FundoZebra = CriarPincel(0x16, 0x1B, 0x23);
+    private static readonly Brush FundoCartaoCalc = CriarPincel(0x11, 0x15, 0x1C);
+    private static readonly Brush BordaCartaoCalc = CriarPincel(0x23, 0x2B, 0x36);
+    private static readonly Brush RotuloCalc = CriarPincel(0xA8, 0xA8, 0xA8);
+
+    private static SolidColorBrush CriarPincel(byte r, byte g, byte b)
     {
-        var b = new SolidColorBrush(Color.FromRgb(0x14, 0x14, 0x14));
-        b.Freeze();
-        return b;
+        var p = new SolidColorBrush(Color.FromRgb(r, g, b));
+        p.Freeze();
+        return p;
     }
 
     private void MontarCalculos(JsonArray secoes)
     {
         GradeCalculos.Children.Clear();
-        foreach (var s in secoes.OfType<JsonObject>())
+        var todas = secoes.OfType<JsonObject>().ToList();
+        foreach (var (grupo, titulo, explica) in new[] { (1, "calcGrupoDano", "calcGrupoDanoDica"), (2, "calcGrupoRecursos", "calcGrupoRecursosDica"), (3, "calcGrupoDefesa", "calcGrupoDefesaDica") })
         {
-            var corPob = (string?)s["cor"];
-            var borda = corPob is not null && corPob.StartsWith("^x") ? Cores.Hex("#" + corPob[2..]) : (Brush)FindResource("BordaSecao");
-            var span = ((int?)s["largura"] ?? 1) >= 3 ? 3 : 1;
-            var pilha = new StackPanel();
-            foreach (var parte in (s["partes"] as JsonArray ?? []).OfType<JsonObject>())
+            var doGrupo = todas.Where(x => GrupoCalculo(x) == grupo).ToList();
+            if (doGrupo.Count == 0) continue;
+            GradeCalculos.Children.Add(new TextBlock { Text = T(titulo), FontSize = 17, FontWeight = FontWeights.Bold, Foreground = Cores.Hex("#E0E070"), Margin = new Thickness(2, GradeCalculos.Children.Count > 0 ? 18 : 4, 0, 0) });
+            GradeCalculos.Children.Add(new TextBlock { Text = T(explica), FontSize = 12, Foreground = Cinza, Margin = new Thickness(2, 1, 0, 8), TextWrapping = TextWrapping.Wrap });
+            // Largas primeiro, uma por linha
+            foreach (var sec in doGrupo.Where(x => ((int?)x["largura"] ?? 1) >= 3))
             {
-                var cab = new TextBlock { FontWeight = FontWeights.Bold, FontSize = 13, Padding = new Thickness(4, 1, 4, 1), Background = Cores.Hex("#2A2A2A"), TextWrapping = TextWrapping.Wrap };
-                TextoPob.SetTexto(cab, (string?)parte["rotulo"] + ":" + ((string?)parte["extra"] is { Length: > 0 } x ? "  ^7" + x : ""));
-                pilha.Children.Add(cab);
-                // Uma grade por parte: as colunas ficam alinhadas entre as linhas, o rótulo cabe inteiro e cada célula tem folga
-                var linhas = (parte["linhas"] as JsonArray ?? []).OfType<JsonObject>().ToList();
-                var colunas = linhas.Count == 0 ? 0 : linhas.Max(l => (l["celulas"] as JsonArray)?.Count ?? 0);
-                var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                // Várias colunas: cada uma do tamanho do maior número; uma só: ocupa o resto e corta com reticências
-                for (var c = 0; c < colunas; c++) g.ColumnDefinitions.Add(new ColumnDefinition { Width = colunas > 1 ? GridLength.Auto : new GridLength(1, GridUnitType.Star), MinWidth = colunas > 1 ? 64 : 0 });
-                if (colunas > 1) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                for (var r = 0; r < linhas.Count; r++)
-                {
-                    var linha = linhas[r];
-                    g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                    // Linhas alternadas levemente mais claras para o olho seguir a linha até o número
-                    if (r % 2 == 1)
-                    {
-                        var zebra = new Border { Background = FundoZebra };
-                        Grid.SetRow(zebra, r);
-                        Grid.SetColumnSpan(zebra, g.ColumnDefinitions.Count);
-                        g.Children.Add(zebra);
-                    }
-                    var rot = new TextBlock { FontSize = 12, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(6, 1, 10, 1), MaxWidth = span == 1 ? 150 : 190, TextTrimming = TextTrimming.CharacterEllipsis };
-                    TextoPob.SetTexto(rot, (string?)linha["rotulo"] is { Length: > 0 } rl ? ((string?)linha["cor"] ?? "") + rl + ":" : "");
-                    rot.ToolTip = TextoPob.Limpar((string?)linha["rotulo"]);
-                    Grid.SetRow(rot, r);
-                    g.Children.Add(rot);
-                    var celulas = (linha["celulas"] as JsonArray ?? []).Select(c => (string?)c ?? "").ToList();
-                    for (var i = 0; i < celulas.Count; i++)
-                    {
-                        var tb = new TextBlock { FontSize = 12, Margin = new Thickness(0, 1, 12, 1), TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = colunas > 1 ? TextWrapping.NoWrap : TextWrapping.Wrap, ToolTip = TextoPob.Limpar(celulas[i]) };
-                        TextoPob.SetTexto(tb, celulas[i]);
-                        Grid.SetRow(tb, r);
-                        Grid.SetColumn(tb, i + 1);
-                        g.Children.Add(tb);
-                    }
-                }
-                pilha.Children.Add(g);
+                var c = CartaoCalculo(sec, largo: true);
+                c.Margin = new Thickness(0, 0, 0, 10);
+                GradeCalculos.Children.Add(c);
             }
-            var caixa = new Border
-            {
-                BorderBrush = borda,
-                BorderThickness = new Thickness(2),
-                Background = Brushes.Black,
-                Padding = new Thickness(0, 0, 4, 2),
-                Child = pilha,
-            };
-            PainelColunas.SetColunas(caixa, span);
-            GradeCalculos.Children.Add(caixa);
+            var colunas = new PainelColunas { LarguraColuna = 300, Esticar = true };
+            foreach (var sec in doGrupo.Where(x => ((int?)x["largura"] ?? 1) < 3)) colunas.Children.Add(CartaoCalculo(sec, largo: false));
+            if (colunas.Children.Count > 0) GradeCalculos.Children.Add(colunas);
         }
+    }
+
+    // Grupo do CalcSections do PoB; "Damage Taken" fica no grupo de dano lá, mas é defesa
+    private static int GrupoCalculo(JsonObject s) => (string?)s["id"] == "DamageTaken" ? 3 : (int?)s["grupo"] ?? 1;
+
+    // Um cartão por seção: faixa com a cor do PoB, título e o valor principal; depois cada parte com suas linhas
+    private Border CartaoCalculo(JsonObject s, bool largo)
+    {
+        var corPob = (string?)s["cor"];
+        var cor = corPob is not null && corPob.StartsWith("^x") ? Cores.Hex("#" + corPob[2..]) : Cores.Hex("#C8C8C8");
+        var pilha = new StackPanel();
+        Grid.SetIsSharedSizeScope(pilha, true);
+        var partes = (s["partes"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        for (var pi = 0; pi < partes.Count; pi++)
+        {
+            var parte = partes[pi];
+            // Título da parte e o resumo do PoB (ex.: "Skill Hit Damage    1,019,151.8 DPS")
+            var cab = new DockPanel { Margin = new Thickness(0, pi == 0 ? 0 : 10, 0, 6) };
+            if ((string?)parte["extra"] is { Length: > 0 } extra)
+            {
+                var ex = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Right };
+                TextoPob.SetTexto(ex, "^7" + extra);
+                DockPanel.SetDock(ex, Dock.Right);
+                cab.Children.Add(ex);
+            }
+            cab.Children.Add(new TextBlock { Text = TextoPob.Limpar((string?)parte["rotulo"]), FontSize = 14, FontWeight = FontWeights.Bold, Foreground = cor, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap });
+            pilha.Children.Add(cab);
+            pilha.Children.Add(TabelaCalculo((parte["linhas"] as JsonArray ?? []).OfType<JsonObject>().ToList(), largo));
+        }
+        // Faixa colorida à esquerda, como a cor da caixa no PoB
+        var corpo = new DockPanel();
+        corpo.Children.Add(new Border { Width = 4, Background = cor, CornerRadius = new CornerRadius(7, 0, 0, 7) });
+        DockPanel.SetDock(corpo.Children[0], Dock.Left);
+        corpo.Children.Add(new Border { Padding = new Thickness(12, 9, 12, 10), Child = pilha });
+        return new Border
+        {
+            Background = FundoCartaoCalc,
+            BorderBrush = BordaCartaoCalc,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(7),
+            Child = corpo,
+        };
+    }
+
+    // Linhas da parte: nome à esquerda em cinza, valor em branco. Com uma coluna, o valor encosta à direita;
+    // com várias (tipos de dano), a primeira linha sem nome vira o cabeçalho das colunas
+    private static Grid TabelaCalculo(List<JsonObject> linhas, bool largo)
+    {
+        var colunas = linhas.Count == 0 ? 0 : linhas.Max(l => (l["celulas"] as JsonArray)?.Count ?? 0);
+        // Três jeitos: tabela (várias colunas, alinhadas entre as partes da seção com SharedSizeGroup),
+        // lista num cartão largo (valor logo depois do nome, à esquerda) e lista num cartão estreito (valor à direita)
+        var listaLarga = largo && colunas <= 1;
+        var g = new Grid();
+        g.ColumnDefinitions.Add(colunas > 1 || listaLarga
+            ? new ColumnDefinition { Width = GridLength.Auto, MinWidth = 160, SharedSizeGroup = "rotulo" }
+            : new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var c = 0; c < colunas; c++)
+            g.ColumnDefinitions.Add(colunas > 1
+                ? new ColumnDefinition { Width = GridLength.Auto, MinWidth = 120, SharedSizeGroup = "col" + c }
+                : new ColumnDefinition { Width = listaLarga ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
+        if (colunas > 1) g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var r = 0; r < linhas.Count; r++)
+        {
+            var linha = linhas[r];
+            g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var rotulo = (string?)linha["rotulo"] ?? "";
+            var cabecalho = rotulo.Length == 0 && colunas > 1;
+            if (r % 2 == 1 && !cabecalho)
+            {
+                var zebra = new Border { Background = FundoZebra, CornerRadius = new CornerRadius(3) };
+                Grid.SetRow(zebra, r);
+                Grid.SetColumnSpan(zebra, g.ColumnDefinitions.Count);
+                g.Children.Add(zebra);
+            }
+            var rot = new TextBlock { FontSize = 12.5, Foreground = RotuloCalc, Margin = new Thickness(6, 3, 14, 3), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+            if (rotulo.Length > 0) TextoPob.SetTexto(rot, ((string?)linha["cor"] ?? "") + rotulo);
+            rot.ToolTip = rotulo.Length > 0 ? TextoPob.Limpar(rotulo) : null;
+            Grid.SetRow(rot, r);
+            g.Children.Add(rot);
+            var celulas = (linha["celulas"] as JsonArray ?? []).Select(c => (string?)c ?? "").ToList();
+            for (var i = 0; i < celulas.Count; i++)
+            {
+                var texto = cabecalho ? celulas[i].TrimEnd().TrimEnd(':') : celulas[i];
+                var tb = new TextBlock
+                {
+                    FontSize = cabecalho ? 11.5 : 12.5,
+                    FontWeight = cabecalho ? FontWeights.SemiBold : FontWeights.Normal,
+                    Margin = new Thickness(0, 3, colunas > 1 ? 12 : 6, cabecalho ? 5 : 3),
+                    TextWrapping = colunas > 1 ? TextWrapping.NoWrap : TextWrapping.Wrap,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextAlignment = colunas > 1 || listaLarga ? TextAlignment.Left : TextAlignment.Right,
+                    MaxWidth = colunas > 1 || listaLarga ? double.PositiveInfinity : 190,
+                    ToolTip = TextoPob.Limpar(celulas[i]),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                TextoPob.SetTexto(tb, (texto.StartsWith('^') ? "" : "^7") + texto);
+                Grid.SetRow(tb, r);
+                Grid.SetColumn(tb, i + 1);
+                g.Children.Add(tb);
+            }
+        }
+        return g;
     }
 
     // Configurações: idioma e configuração do PoB

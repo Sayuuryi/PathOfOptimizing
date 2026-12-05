@@ -804,6 +804,7 @@ public partial class MainWindow
         full.Click += (_, _) => MudarEquipamento(new JsonObject { ["tipo"] = "grupo", ["grupo"] = indice, ["fullDps"] = full.IsChecked == true },
             rotulo + " Full DPS: " + T(full.IsChecked == true ? "ligado" : "desligado"));
         opcoes.Children.Add(full);
+        Button? apagarGrupo = null;
         if (!doItem)
         {
             // Apagar o grupo como o Delete da lista de grupos do PoB; a build salva no PoB não muda
@@ -816,7 +817,7 @@ public partial class MainWindow
                 _sugGemas = null;
                 MudarEquipamento(new JsonObject { ["tipo"] = "apagar_grupo", ["grupo"] = indice }, T("grupoApagado", rotulo));
             };
-            opcoes.Children.Add(apagar);
+            apagarGrupo = apagar;
         }
         if (ehPrincipal) opcoes.Children.Add(Etiqueta("#E0E070", T("principal")));
         else if (ativoGrupo && (g["skills"] as JsonArray)?.Count > 0)
@@ -826,7 +827,19 @@ public partial class MainWindow
             opcoes.Children.Add(usar);
         }
         if (doItem) opcoes.Children.Add(Texto(T("vemDoItem"), 12, Cinza));
-        ListaTrocaGema.Children.Add(opcoes);
+        foreach (var f in opcoes.Children.OfType<FrameworkElement>()) f.VerticalAlignment = VerticalAlignment.Center;
+        // Opções do grupo à esquerda; apagar fica sozinho à direita, longe do resto
+        var linhaOpcoes = new DockPanel { Margin = opcoes.Margin, LastChildFill = true };
+        opcoes.Margin = new Thickness(0);
+        if (apagarGrupo is not null)
+        {
+            apagarGrupo.Margin = new Thickness(16, 0, 0, 0);
+            apagarGrupo.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(apagarGrupo, Dock.Right);
+            linhaOpcoes.Children.Add(apagarGrupo);
+        }
+        linhaOpcoes.Children.Add(opcoes);
+        ListaTrocaGema.Children.Add(linhaOpcoes);
 
         // Parte e estágios de cada skill do grupo (ex.: Smite "Melee Hit" / "Area Hit")
         foreach (var d in (g["detalhes"] as JsonArray ?? []).OfType<JsonObject>())
